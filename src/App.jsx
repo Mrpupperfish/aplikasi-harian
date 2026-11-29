@@ -6285,9 +6285,7 @@ export default function App() {
                 }
               >
                 <Briefcase className="w-4 h-4" />
-                <span>
-                  02 &bull; Pengalaman &amp; Rekening ({workerExperiences.length})
-                </span>
+                <span>02 &bull; Pengalaman &amp; Rekening</span>
                 {(!isWorkerBankCurrentlyValid || hasPendingFailedPayout) && (
                   <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
                 )}
