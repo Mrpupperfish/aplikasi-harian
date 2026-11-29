@@ -3052,34 +3052,6 @@ export default function App() {
     triggerToast(successMsg);
   };
 
-  const handleClearBankAccountForTest = () => {
-    if (authenticatedRole !== 'worker') return;
-    const updatedWorker = {
-      ...workerProfile,
-      accountNumber: '',
-      bankAccount: ''
-    };
-    setWorkerProfile(updatedWorker);
-    setWorkerProfileDraft(updatedWorker);
-    setBankFormDraft((prev) => ({ ...prev, accountNumber: '' }));
-    setCandidates((prev) =>
-      prev.map((c) =>
-        c.workerId === workerProfile.id || c.id === 'cand-1'
-          ? { ...c, bankAccount: '' }
-          : c
-      )
-    );
-    setBankSubmittedOnce(false);
-    setBankFormFeedback({
-      type: 'error',
-      message:
-        'Rekening pencairan dikosongkan. Jika HRD menandai pekerjaan Anda selesai sekarang, transfer H+2 akan berstatus Gagal/Pending (untuk uji skenario US-19).'
-    });
-    triggerToast(
-      'Rekening pencairan dikosongkan (mode uji status Gagal/Pending US-19).'
-    );
-  };
-
   // US-11: Add, Edit, Delete Worker Experience History (Directly Read by MFEP)
   const handleStartEditExperience = (expItem) => {
     setEditingExpId(expItem.id);
@@ -6957,14 +6929,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={handleClearBankAccountForTest}
-                      className="text-xs font-semibold text-amber-800 hover:underline"
-                    >
-                      Kosongkan Rekening (Uji Gagal Transfer US-19)
-                    </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
                     <button
                       type="submit"
                       className="btn-pill-primary px-5 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
