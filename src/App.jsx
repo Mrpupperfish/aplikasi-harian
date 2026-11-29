@@ -24,6 +24,7 @@ import {
   Award,
   Layers,
   ChevronRight,
+  ChevronDown,
   RefreshCw,
   FileSpreadsheet,
   MessageSquareOff,
@@ -783,6 +784,50 @@ const GlobalLightThemeStyles = () => (
       background-color: rgba(254, 242, 242, 0.9) !important;
     }
 
+    /* Native Disclosure Accordion for Per-Worker Payouts (US-19) */
+    details.harian-worker-disclosure > summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    details.harian-worker-disclosure > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.harian-worker-disclosure > summary .disclosure-chevron {
+      rotate: -90deg;
+      flex-shrink: 0;
+    }
+
+    details.harian-worker-disclosure[open] > summary .disclosure-chevron {
+      rotate: 0deg;
+    }
+
+    details.harian-worker-disclosure::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+
+    details.harian-worker-disclosure:not([open])::details-content {
+      block-size: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      details.harian-worker-disclosure > summary .disclosure-chevron {
+        transition: rotate 0.2s ease;
+      }
+
+      details.harian-worker-disclosure::details-content {
+        transition: block-size 0.28s ease-in-out, content-visibility 0.28s ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, ::before, ::after {
         animation-duration: 0.01ms !important;
@@ -962,17 +1007,83 @@ const HarianLogo = ({ size = 'md' }) => {
 };
 
 // ============================================================================
-// 3. SPRINT 3 PERSISTENCE LAYER, FILE HELPERS, NATIVE DIALOG & INITIAL DATA
+// 3. SPRINT 4 PERSISTENCE LAYER, FILE HELPERS, BANK VALIDATION & INITIAL DATA
 // ============================================================================
-const HARIAN_DB_STORAGE_KEY = 'harian_sprint3_db_v3';
+const HARIAN_DB_STORAGE_KEY = 'harian_sprint4_db_v1';
 const HARIAN_SESSION_STORAGE_KEY = 'harian_sprint3_session_v1';
+
+const BANK_PROVIDER_OPTIONS = [
+  'BCA',
+  'Mandiri',
+  'BNI',
+  'BRI',
+  'BSI',
+  'CIMB Niaga',
+  'Bank Jago',
+  'SeaBank',
+  'GoPay',
+  'OVO',
+  'DANA'
+];
+
+const validateBankAccountFields = ({ bankName, accountNumber, accountHolder }) => {
+  const cleanBank = String(bankName || '').trim();
+  const cleanDigits = String(accountNumber || '').replace(/\s+/g, '');
+  const cleanHolder = String(accountHolder || '').trim();
+  const errors = {
+    bankName: !cleanBank ? 'Pilih nama bank atau e-wallet tujuan pencairan.' : '',
+    accountNumber: !cleanDigits
+      ? 'Nomor rekening wajib diisi (8–16 digit angka).'
+      : !/^\d{8,16}$/.test(cleanDigits)
+      ? 'Format nomor rekening tidak valid. Masukkan 8–16 digit angka tanpa spasi atau simbol.'
+      : '',
+    accountHolder:
+      cleanHolder.length < 3
+        ? 'Nama pemilik rekening wajib diisi minimal 3 karakter sesuai buku tabungan.'
+        : ''
+  };
+  const valid = !errors.bankName && !errors.accountNumber && !errors.accountHolder;
+  return {
+    valid,
+    errors,
+    cleanBank,
+    cleanDigits,
+    cleanHolder,
+    formatted: valid ? `${cleanBank} - ${cleanDigits} (${cleanHolder})` : ''
+  };
+};
+
+const isValidFormattedBankAccount = (accountString) => {
+  const raw = String(accountString || '').trim();
+  if (!raw) return false;
+  return /^[A-Za-z0-9\s]{2,24}\s*-\s*\d{8,16}\s*\(.{3,}\)$/.test(raw);
+};
+
+const computeExperienceMfepScore = (experiences) => {
+  const list = Array.isArray(experiences) ? experiences : [];
+  if (list.length === 0) return 72;
+  const hasRichDesc = list.some(
+    (item) => String(item?.description || '').trim().length >= 20
+  );
+  return Math.min(100, 78 + list.length * 8 + (hasRichDesc ? 4 : 0));
+};
+
+const getHPlus2DateLabel = () => {
+  const dt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+  return dt.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+};
 
 const loadPersistedSession = () => {
   const fallback = {
     authenticatedRole: null,
     activeView: 'landing',
     workerSubTab: 'explore',
-    hrdSubTab: 'jobs'
+    hrdSubTab: 'jobs',
+    profileStep: 1
   };
   if (typeof window === 'undefined') return fallback;
   try {
@@ -1011,12 +1122,14 @@ const loadPersistedSession = () => {
     ].includes(parsed.hrdSubTab)
       ? parsed.hrdSubTab
       : 'jobs';
+    const profileStep = parsed.profileStep === 2 ? 2 : 1;
 
     return {
       authenticatedRole: role,
       activeView: view,
       workerSubTab,
-      hrdSubTab
+      hrdSubTab,
+      profileStep
     };
   } catch {
     return fallback;
@@ -1202,7 +1315,21 @@ const INITIAL_WORKER_PROFILE = {
   fullName: 'Budi Santoso',
   phone: '+62 812-3456-7890',
   city: 'Bekasi, Jawa Barat',
-  bio: 'Pekerja harian cekatan dengan pengalaman operasional gudang, sortir paket logistik, dan pelayanan event dengan kehadiran tepat waktu.'
+  bio: 'Pekerja harian cekatan dengan pengalaman operasional gudang, sortir paket logistik, dan pelayanan event dengan kehadiran tepat waktu.',
+  bankName: 'BCA',
+  accountNumber: '7410889210',
+  accountHolder: 'Budi Santoso',
+  bankAccount: 'BCA - 7410889210 (Budi Santoso)',
+  experiences: [
+    {
+      id: 'exp-1',
+      role: 'Delivery Driver & Warehouse Helper',
+      company: 'Speedy Deliveries Inc',
+      period: 'Jan 2025 - Des 2025',
+      description:
+        'Sortir paket logistik harian, pemindaian barcode, dan operasional gudang shift malam.'
+    }
+  ]
 };
 
 const INITIAL_HRD_PROFILE = {
@@ -1438,8 +1565,9 @@ const INITIAL_CANDIDATES = [
     email: 'budisantoso@gmail.com',
     phone: '+62 812-3456-7890',
     city: 'Bekasi, Jawa Barat',
+    bankAccount: 'BCA - 7410889210 (Budi Santoso)',
     roleTarget: 'Warehouse Packer (Night Shift)',
-    exp: 95,
+    exp: 90,
     avail: 92,
     dist: 90,
     doc: 100,
@@ -1460,6 +1588,7 @@ const INITIAL_CANDIDATES = [
     email: 'gede.saka@gmail.com',
     phone: '+62 813-9988-7766',
     city: 'Bekasi Barat',
+    bankAccount: 'Mandiri - 1370009912345 (Gede Bagus Teguh)',
     roleTarget: 'Warehouse Packer (Night Shift)',
     exp: 89,
     avail: 90,
@@ -1481,6 +1610,7 @@ const INITIAL_CANDIDATES = [
     email: 'raka.pratama@gmail.com',
     phone: '+62 812-5544-3322',
     city: 'Bekasi Timur',
+    bankAccount: '',
     roleTarget: 'Warehouse Packer (Night Shift)',
     exp: 87,
     avail: 94,
@@ -1488,7 +1618,7 @@ const INITIAL_CANDIDATES = [
     doc: 95,
     status: 'Diterima',
     appliedAt: 'Kemarin, 17:45 WIB',
-    notes: 'Berpengalaman scanner barcode gudang e-commerce.',
+    notes: 'Berpengalaman scanner barcode gudang e-commerce (rekening pencairan belum dilengkapi).',
     documents: [
       createSeedDoc('seed-c5-cv', 'CV', 'CV_Raka_Pratama_Logistik.pdf', 231000),
       createSeedDoc('seed-c5-ktp', 'KTP', 'KTP_Raka_Pratama.jpg', 175000, 'image/jpeg')
@@ -1502,6 +1632,7 @@ const INITIAL_CANDIDATES = [
     email: 'siti.rahmawati@gmail.com',
     phone: '+62 856-9123-4411',
     city: 'Tambun, Bekasi',
+    bankAccount: 'BRI - 0341010445566 (Siti Rahmawati)',
     roleTarget: 'Warehouse Packer (Night Shift)',
     exp: 91,
     avail: 88,
@@ -1524,6 +1655,7 @@ const INITIAL_CANDIDATES = [
     email: 'ngurah.sanjaya@gmail.com',
     phone: '+62 817-6655-4433',
     city: 'BSD, Tangerang Selatan',
+    bankAccount: 'BNI - 0882314455 (Ida Bagus Ngurah)',
     roleTarget: 'SPG Event Pameran',
     exp: 84,
     avail: 86,
@@ -1545,6 +1677,7 @@ const INITIAL_CANDIDATES = [
     email: 'nadia.kusuma@gmail.com',
     phone: '+62 811-7890-2211',
     city: 'Serpong, Tangerang',
+    bankAccount: 'BCA - 5271098876 (Nadia Putri Kusuma)',
     roleTarget: 'SPG Event Pameran',
     exp: 93,
     avail: 95,
@@ -1567,6 +1700,7 @@ const INITIAL_CANDIDATES = [
     email: 'aulia.azzahra@gmail.com',
     phone: '+62 818-4411-9090',
     city: 'Bintaro, Tangerang Selatan',
+    bankAccount: 'GoPay - 081844119090 (Aulia Azzahra)',
     roleTarget: 'SPG Event Pameran',
     exp: 88,
     avail: 91,
@@ -1588,6 +1722,7 @@ const INITIAL_CANDIDATES = [
     email: 'fajar.nugroho@gmail.com',
     phone: '+62 852-3311-7788',
     city: 'Depok, Jawa Barat',
+    bankAccount: 'DANA - 085233117788 (Fajar Nugroho)',
     roleTarget: 'SPG Event Pameran',
     exp: 68,
     avail: 70,
@@ -1608,6 +1743,7 @@ const INITIAL_CANDIDATES = [
     email: 'dwito.fajar@gmail.com',
     phone: '+62 857-2211-3399',
     city: 'Jakarta Pusat',
+    bankAccount: 'Mandiri - 122000881234 (Dwito Fajar)',
     roleTarget: 'Banquet Waiter / Waitress',
     exp: 78,
     avail: 82,
@@ -1629,6 +1765,7 @@ const INITIAL_CANDIDATES = [
     email: 'dimas.arya@gmail.com',
     phone: '+62 813-4567-8899',
     city: 'Jakarta Selatan',
+    bankAccount: 'BCA - 6080112233 (Dimas Arya Saputra)',
     roleTarget: 'Banquet Waiter / Waitress',
     exp: 90,
     avail: 89,
@@ -1650,8 +1787,9 @@ const INITIAL_CANDIDATES = [
     email: 'budisantoso@gmail.com',
     phone: '+62 812-3456-7890',
     city: 'Bekasi, Jawa Barat',
+    bankAccount: 'BCA - 7410889210 (Budi Santoso)',
     roleTarget: 'Usher & Registrasi Seminar Nasional',
-    exp: 92,
+    exp: 90,
     avail: 94,
     dist: 88,
     doc: 100,
@@ -1672,8 +1810,9 @@ const INITIAL_CANDIDATES = [
     email: 'budisantoso@gmail.com',
     phone: '+62 812-3456-7890',
     city: 'Bekasi, Jawa Barat',
+    bankAccount: 'BCA - 7410889210 (Budi Santoso)',
     roleTarget: 'Kitchen Helper Harian',
-    exp: 76,
+    exp: 90,
     avail: 80,
     dist: 75,
     doc: 95,
@@ -1750,6 +1889,7 @@ const normalizeWorkerCandidates = (candidates, workerProfileId) => {
       email: 'kandidat@harian.id',
       phone: '+62 812-0000-0000',
       city: 'Jabodetabek',
+      bankAccount: '',
       notes: '',
       documents: [],
       ...candidate,
@@ -1782,7 +1922,10 @@ const loadPersistedSprint3Db = () => {
     const workerProfile = {
       ...INITIAL_WORKER_PROFILE,
       ...(parsed.workerProfile || {}),
-      id: parsed.workerProfile?.id || INITIAL_WORKER_PROFILE.id
+      id: parsed.workerProfile?.id || INITIAL_WORKER_PROFILE.id,
+      experiences: Array.isArray(parsed.workerProfile?.experiences)
+        ? parsed.workerProfile.experiences
+        : INITIAL_WORKER_PROFILE.experiences
     };
     const candidates = normalizeWorkerCandidates(
       Array.isArray(parsed.candidates)
@@ -1813,6 +1956,7 @@ const loadPersistedSprint3Db = () => {
       jobs: Array.isArray(parsed.jobs)
         ? parsed.jobs.map((j) => ({
             status: 'OPEN',
+            escrowDisbursed: 0,
             workDate: seedWorkDateById.get(j.id) || '2026-11-28',
             ...j
           }))
@@ -2081,6 +2225,28 @@ export default function App() {
   const [profileSubmittedOnce, setProfileSubmittedOnce] = useState(false);
   const profileFormRef = useRef(null);
 
+  // US-11: Worker Experience History & Bank Account States
+  const [profileStep, setProfileStep] = useState(initialSession.profileStep || 1);
+  const [bankFormDraft, setBankFormDraft] = useState({
+    bankName: initialDb.workerProfile.bankName || 'BCA',
+    accountNumber: initialDb.workerProfile.accountNumber || '',
+    accountHolder:
+      initialDb.workerProfile.accountHolder || initialDb.workerProfile.fullName || ''
+  });
+  const [bankSubmittedOnce, setBankSubmittedOnce] = useState(false);
+  const [bankFormFeedback, setBankFormFeedback] = useState(null);
+  const bankFormRef = useRef(null);
+  const [expFormDraft, setExpFormDraft] = useState({
+    role: '',
+    company: '',
+    period: '',
+    description: ''
+  });
+  const [editingExpId, setEditingExpId] = useState(null);
+  const [expSubmittedOnce, setExpSubmittedOnce] = useState(false);
+  const [expFormFeedback, setExpFormFeedback] = useState(null);
+  const expFormRef = useRef(null);
+
   // Core Portal Data State (Jobs, Applications, Candidates, Wallet, Transactions)
   const [jobs, setJobs] = useState(initialDb.jobs);
   const [applications, setApplications] = useState(initialDb.applications);
@@ -2143,13 +2309,14 @@ export default function App() {
           authenticatedRole,
           activeView,
           workerSubTab,
-          hrdSubTab
+          hrdSubTab,
+          profileStep
         })
       );
     } catch {
       // Ignore storage errors in restricted browsing modes
     }
-  }, [authenticatedRole, activeView, workerSubTab, hrdSubTab]);
+  }, [authenticatedRole, activeView, workerSubTab, hrdSubTab, profileStep]);
 
   // Filter State (US-04, US-05)
   const [filterKeyword, setFilterKeyword] = useState('');
@@ -2480,6 +2647,18 @@ export default function App() {
     }
     setWorkerProfile(INITIAL_WORKER_PROFILE);
     setWorkerProfileDraft(INITIAL_WORKER_PROFILE);
+    setBankFormDraft({
+      bankName: INITIAL_WORKER_PROFILE.bankName,
+      accountNumber: INITIAL_WORKER_PROFILE.accountNumber,
+      accountHolder: INITIAL_WORKER_PROFILE.accountHolder
+    });
+    setExpFormDraft({ role: '', company: '', period: '', description: '' });
+    setEditingExpId(null);
+    setProfileStep(1);
+    setBankFormFeedback(null);
+    setBankSubmittedOnce(false);
+    setExpFormFeedback(null);
+    setExpSubmittedOnce(false);
     setHrdProfile(INITIAL_HRD_PROFILE);
     setHrdProfileDraft(INITIAL_HRD_PROFILE);
     setJobs(INITIAL_JOBS);
@@ -2498,15 +2677,28 @@ export default function App() {
     triggerToast('Seluruh data dummy uji coba berhasil dikembalikan ke kondisi awal.');
   };
 
-  const openProfileEditor = () => {
+  const openProfileEditor = (initialStep = 1) => {
     if (!authenticatedRole) {
       switchView('login');
       return;
     }
     setWorkerProfileDraft({ ...workerProfile });
     setHrdProfileDraft({ ...hrdProfile });
+    setBankFormDraft({
+      bankName: workerProfile.bankName || 'BCA',
+      accountNumber: workerProfile.accountNumber || '',
+      accountHolder:
+        workerProfile.accountHolder || workerProfile.fullName || ''
+    });
+    setExpFormDraft({ role: '', company: '', period: '', description: '' });
+    setEditingExpId(null);
     setProfileFormFeedback(null);
     setProfileSubmittedOnce(false);
+    setBankFormFeedback(null);
+    setBankSubmittedOnce(false);
+    setExpFormFeedback(null);
+    setExpSubmittedOnce(false);
+    setProfileStep(authenticatedRole === 'worker' && initialStep === 2 ? 2 : 1);
     switchView('profile', authenticatedRole);
   };
 
@@ -2534,12 +2726,12 @@ export default function App() {
     switchView('register');
   };
 
-  // Filtered Active Jobs for Applicants (US-04, US-05 & US-08: exclude CLOSED jobs!)
+  // Filtered Active Jobs for Applicants (US-04, US-05 & US-08: exclude CLOSED/COMPLETED jobs!)
   const filteredJobs = useMemo(() => {
     const kw = filterKeyword.trim().toLowerCase();
     const minRateVal = Number(filterMinRate || 0);
     return jobs.filter((job) => {
-      if (job.status === 'CLOSED') return false;
+      if (job.status === 'CLOSED' || job.status === 'COMPLETED') return false;
       const matchKw =
         !kw ||
         job.title.toLowerCase().includes(kw) ||
@@ -2737,7 +2929,9 @@ export default function App() {
 
       setCandidates((prev) =>
         prev.map((c) =>
-          c.name === prevName || c.id === 'cand-1'
+          c.workerId === workerProfile.id ||
+          c.name === prevName ||
+          c.id === 'cand-1'
             ? {
                 ...c,
                 name: updatedWorker.fullName,
@@ -2805,6 +2999,212 @@ export default function App() {
     }
   };
 
+  // US-11: Save & Validate Worker Bank Account (Directly Read by US-19 Automated Payout)
+  const handleSaveBankAccount = (e) => {
+    e.preventDefault();
+    if (authenticatedRole !== 'worker') return;
+    setBankSubmittedOnce(true);
+
+    const validation = validateBankAccountFields(bankFormDraft);
+    if (!validation.valid) {
+      const firstMsg =
+        validation.errors.bankName ||
+        validation.errors.accountNumber ||
+        validation.errors.accountHolder;
+      setBankFormFeedback({ type: 'error', message: firstMsg });
+      triggerToast(firstMsg);
+      const firstInvalid = bankFormRef.current?.querySelector(
+        '[data-invalid="true"]'
+      );
+      firstInvalid?.focus();
+      return;
+    }
+
+    const updatedWorker = {
+      ...workerProfile,
+      bankName: validation.cleanBank,
+      accountNumber: validation.cleanDigits,
+      accountHolder: validation.cleanHolder,
+      bankAccount: validation.formatted
+    };
+    setWorkerProfile(updatedWorker);
+    setWorkerProfileDraft(updatedWorker);
+    setBankFormDraft({
+      bankName: validation.cleanBank,
+      accountNumber: validation.cleanDigits,
+      accountHolder: validation.cleanHolder
+    });
+    setCandidates((prev) =>
+      prev.map((c) =>
+        c.workerId === workerProfile.id || c.id === 'cand-1'
+          ? { ...c, bankAccount: validation.formatted }
+          : c
+      )
+    );
+
+    const hasFailedPayout = applications.some(
+      (a) => a.status === 'Gagal/Pending'
+    );
+    const successMsg = hasFailedPayout
+      ? `Nomor rekening (${validation.formatted}) tersimpan! Rekening kini valid dan siap diproses ulang oleh HRD untuk pencairan gaji H+2.`
+      : `Nomor rekening (${validation.formatted}) berhasil disimpan dan terhubung ke modul pencairan gaji otomatis H+2.`;
+    setBankFormFeedback({ type: 'success', message: successMsg });
+    triggerToast(successMsg);
+  };
+
+  const handleClearBankAccountForTest = () => {
+    if (authenticatedRole !== 'worker') return;
+    const updatedWorker = {
+      ...workerProfile,
+      accountNumber: '',
+      bankAccount: ''
+    };
+    setWorkerProfile(updatedWorker);
+    setWorkerProfileDraft(updatedWorker);
+    setBankFormDraft((prev) => ({ ...prev, accountNumber: '' }));
+    setCandidates((prev) =>
+      prev.map((c) =>
+        c.workerId === workerProfile.id || c.id === 'cand-1'
+          ? { ...c, bankAccount: '' }
+          : c
+      )
+    );
+    setBankSubmittedOnce(false);
+    setBankFormFeedback({
+      type: 'error',
+      message:
+        'Rekening pencairan dikosongkan. Jika HRD menandai pekerjaan Anda selesai sekarang, transfer H+2 akan berstatus Gagal/Pending (untuk uji skenario US-19).'
+    });
+    triggerToast(
+      'Rekening pencairan dikosongkan (mode uji status Gagal/Pending US-19).'
+    );
+  };
+
+  // US-11: Add, Edit, Delete Worker Experience History (Directly Read by MFEP)
+  const handleStartEditExperience = (expItem) => {
+    setEditingExpId(expItem.id);
+    setExpFormDraft({
+      role: expItem.role || '',
+      company: expItem.company || '',
+      period: expItem.period || '',
+      description: expItem.description || ''
+    });
+    setExpFormFeedback(null);
+    setExpSubmittedOnce(false);
+  };
+
+  const handleSaveExperience = (e) => {
+    e.preventDefault();
+    if (authenticatedRole !== 'worker') return;
+    setExpSubmittedOnce(true);
+
+    const role = expFormDraft.role?.trim() || '';
+    const company = expFormDraft.company?.trim() || '';
+    const period = expFormDraft.period?.trim() || '';
+    const description = expFormDraft.description?.trim() || '';
+
+    if (!role || !company || !period) {
+      const msg =
+        'Posisi kerja, nama perusahaan/instansi, dan periode kerja wajib diisi.';
+      setExpFormFeedback({ type: 'error', message: msg });
+      triggerToast(msg);
+      const firstEmpty = expFormRef.current?.querySelector(
+        '[data-invalid="true"]'
+      );
+      firstEmpty?.focus();
+      return;
+    }
+
+    const currentExperiences = Array.isArray(workerProfile.experiences)
+      ? workerProfile.experiences
+      : [];
+    const nextExperiences = editingExpId
+      ? currentExperiences.map((item) =>
+          item.id === editingExpId
+            ? { ...item, role, company, period, description }
+            : item
+        )
+      : [
+          {
+            id: 'exp-' + Date.now(),
+            role,
+            company,
+            period,
+            description
+          },
+          ...currentExperiences
+        ];
+
+    const nextExpScore = computeExperienceMfepScore(nextExperiences);
+    const updatedWorker = {
+      ...workerProfile,
+      experiences: nextExperiences
+    };
+    setWorkerProfile(updatedWorker);
+    setWorkerProfileDraft(updatedWorker);
+    setCandidates((prev) =>
+      prev.map((c) =>
+        c.workerId === workerProfile.id || c.id === 'cand-1'
+          ? {
+              ...c,
+              exp: nextExpScore,
+              experiences: nextExperiences
+            }
+          : c
+      )
+    );
+
+    const actionWord = editingExpId ? 'diperbarui' : 'ditambahkan';
+    const msg = `Pengalaman "${role}" di ${company} berhasil ${actionWord}. Skor Pengalaman MFEP otomatis diperbarui menjadi ${nextExpScore}/100.`;
+    setExpFormDraft({ role: '', company: '', period: '', description: '' });
+    setEditingExpId(null);
+    setExpSubmittedOnce(false);
+    setExpFormFeedback({ type: 'success', message: msg });
+    triggerToast(msg);
+  };
+
+  const handleDeleteExperience = (expId) => {
+    if (authenticatedRole !== 'worker') return;
+    const currentExperiences = Array.isArray(workerProfile.experiences)
+      ? workerProfile.experiences
+      : [];
+    const removed = currentExperiences.find((item) => item.id === expId);
+    const nextExperiences = currentExperiences.filter(
+      (item) => item.id !== expId
+    );
+    const nextExpScore = computeExperienceMfepScore(nextExperiences);
+
+    const updatedWorker = {
+      ...workerProfile,
+      experiences: nextExperiences
+    };
+    setWorkerProfile(updatedWorker);
+    setWorkerProfileDraft(updatedWorker);
+    setCandidates((prev) =>
+      prev.map((c) =>
+        c.workerId === workerProfile.id || c.id === 'cand-1'
+          ? {
+              ...c,
+              exp: nextExpScore,
+              experiences: nextExperiences
+            }
+          : c
+      )
+    );
+
+    if (editingExpId === expId) {
+      setEditingExpId(null);
+      setExpFormDraft({ role: '', company: '', period: '', description: '' });
+      setExpSubmittedOnce(false);
+    }
+
+    const msg = `Riwayat "${
+      removed?.role || 'Pengalaman'
+    }" dihapus dari profil. Skor Pengalaman MFEP diperbarui menjadi ${nextExpScore}/100.`;
+    setExpFormFeedback({ type: 'success', message: msg });
+    triggerToast(msg);
+  };
+
   // US-10: Requirement Document Upload Handlers for Job Application
   const handleSelectApplyFile = async (docType, event) => {
     const file = event.target.files?.[0];
@@ -2850,8 +3250,10 @@ export default function App() {
   };
 
   const handleApplyToJob = (job) => {
-    if (!job || job.status === 'CLOSED') {
-      triggerToast('Lowongan ini sudah ditutup dan tidak menerima lamaran baru.');
+    if (!job || job.status === 'CLOSED' || job.status === 'COMPLETED') {
+      triggerToast(
+        'Lowongan ini sudah ditutup atau selesai dan tidak menerima lamaran baru.'
+      );
       return false;
     }
     const exists = applications.some(
@@ -2864,7 +3266,7 @@ export default function App() {
     const acceptedForJob = candidates.filter(
       (c) =>
         (c.jobId === job.id || c.roleTarget === job.title) &&
-        c.status === 'Diterima'
+        ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending'].includes(c.status)
     ).length;
     if (acceptedForJob >= Number(job.quota || 0)) {
       triggerToast('Kuota pekerja pada lowongan ini sudah terpenuhi.');
@@ -2910,7 +3312,7 @@ export default function App() {
       )
     );
 
-    const expScore = 88;
+    const expScore = computeExperienceMfepScore(workerProfile.experiences);
     const distScore = workerProfile.city
       .toLowerCase()
       .includes(job.location.toLowerCase())
@@ -2928,6 +3330,10 @@ export default function App() {
         email: loginEmail || registerEmail || 'pekerja@harian.id',
         phone: workerProfile.phone,
         city: workerProfile.city,
+        bankAccount: workerProfile.bankAccount || '',
+        experiences: Array.isArray(workerProfile.experiences)
+          ? workerProfile.experiences
+          : [],
         roleTarget: job.title,
         exp: expScore,
         avail: 92,
@@ -3158,6 +3564,7 @@ export default function App() {
         ...jobPayload,
         id: 'job-' + Date.now(),
         escrowHeld: escrowNeeded,
+        escrowDisbursed: 0,
         escrowStage: 'HELD',
         status: 'OPEN'
       };
@@ -3248,6 +3655,264 @@ export default function App() {
     );
   };
 
+  // US-19: Automated H+2 Wage Payout Per Accepted Worker (10% Service Fee + Invalid Account Handling)
+  const handleReleaseWorkerEscrowH2 = (
+    candId,
+    explicitJob = null,
+    forceFail = false
+  ) => {
+    const targetCand = candidates.find((c) => c.id === candId);
+    if (!targetCand) return;
+    const targetJob =
+      explicitJob ||
+      jobs.find(
+        (j) => j.id === targetCand.jobId || j.title === targetCand.roleTarget
+      );
+    if (!targetJob) {
+      triggerToast('Lowongan terkait pekerja ini tidak ditemukan.');
+      return;
+    }
+    if (targetJob.status === 'CLOSED') {
+      triggerToast(
+        `Lowongan "${targetJob.title}" sudah ditutup sehingga pencairan gaji tidak dapat diproses.`
+      );
+      return;
+    }
+    if (
+      targetJob.escrowStage !== 'HELD' &&
+      targetJob.escrowStage !== 'PAID_H2'
+    ) {
+      triggerToast(
+        `Tagihan "${targetJob.title}" belum lunas di Payment Gateway. Lunasi tagihan terlebih dahulu sebelum menandai pekerjaan selesai.`
+      );
+      return;
+    }
+    if (targetCand.status === 'Gaji Cair H+2') {
+      triggerToast(
+        `Gaji untuk ${targetCand.name} pada "${targetJob.title}" sudah diproses cair H+2.`
+      );
+      return;
+    }
+    if (
+      targetCand.status !== 'Diterima' &&
+      targetCand.status !== 'Gagal/Pending'
+    ) {
+      triggerToast(
+        'Hanya pekerja berstatus Diterima atau Gagal/Pending yang dapat ditandai selesai & diproses cair H+2.'
+      );
+      return;
+    }
+
+    const resolvedBankAccount =
+      targetCand.workerId === workerProfile.id
+        ? workerProfile.bankAccount || ''
+        : targetCand.bankAccount || '';
+    const isAccountValid = isValidFormattedBankAccount(resolvedBankAccount);
+    const grossAmount = Number(targetJob.rate || 0);
+    const serviceFee = Math.round(grossAmount * 0.1);
+    const netToWorker = grossAmount - serviceFee;
+    const processedAt = nowTimeLabel();
+    const estimatedArrival = getHPlus2DateLabel();
+
+    if (forceFail || !isAccountValid) {
+      const failureReason = !isAccountValid
+        ? 'Nomor rekening tujuan belum diisi atau formatnya tidak valid. Pekerja harus memperbarui rekening berformat valid di Profil → Pengalaman & Rekening.'
+        : 'Transfer ke rekening tujuan gagal diproses oleh bank penerima (simulasi gangguan transfer). Mohon verifikasi ulang nomor rekening lalu ulangi transfer.';
+
+      setCandidates((prev) =>
+        prev.map((c) =>
+          c.id === targetCand.id
+            ? {
+                ...c,
+                status: 'Gagal/Pending',
+                payoutStatus: 'FAILED_PENDING',
+                payoutFailureReason: failureReason,
+                payoutAttemptedAt: processedAt,
+                payoutBankAccount: resolvedBankAccount || 'Belum valid / Kosong',
+                payoutGrossAmount: grossAmount,
+                payoutFeeAmount: serviceFee,
+                payoutNetAmount: netToWorker
+              }
+            : c
+        )
+      );
+
+      setApplications((prev) =>
+        prev.map((a) =>
+          isApplicationLinkedToCandidate(a, targetCand)
+            ? {
+                ...a,
+                status: 'Gagal/Pending',
+                payoutStatus: 'FAILED_PENDING',
+                payoutFailureReason: failureReason,
+                payoutAttemptedAt: processedAt,
+                payoutBankAccount: resolvedBankAccount || 'Belum valid / Kosong',
+                payoutGrossAmount: grossAmount,
+                payoutFeeAmount: serviceFee,
+                payoutNetAmount: netToWorker
+              }
+            : a
+        )
+      );
+
+      recordTransaction(
+        'PAYOUT_FAILED',
+        `Transfer Gaji Gagal/Pending: ${targetCand.name} (${targetJob.title})`,
+        resolvedBankAccount || 'Rekening Belum Valid',
+        netToWorker,
+        'Gagal/Pending',
+        null,
+        {
+          description: `Transfer gaji tertunda (90% bersih) — ${targetCand.name}`,
+          quantity: 1,
+          unitPrice: grossAmount,
+          amount: netToWorker,
+          grossAmount,
+          serviceFee,
+          netAmount: netToWorker,
+          bankAccount: resolvedBankAccount || 'Belum valid / Kosong',
+          workerName: targetCand.name,
+          failureReason
+        }
+      );
+
+      setWorkerNotifications((prev) => [
+        {
+          id: `notif-payout-fail-${Date.now()}-${targetCand.id}`,
+          type: 'PAYOUT_FAILED',
+          title: 'Transfer Gaji Gagal/Pending — Perbarui Rekening Bank',
+          workerId: targetCand.workerId,
+          workerName: targetCand.name,
+          jobId: targetJob.id,
+          jobTitle: targetJob.title,
+          actionType: 'UPDATE_BANK',
+          createdAt: processedAt,
+          message: `Pencairan gaji bersih ${formatRupiah(
+            netToWorker
+          )} (upah ${formatRupiah(grossAmount)} dikurangi service fee 10% = ${formatRupiah(
+            serviceFee
+          )}) untuk "${targetJob.title}" berstatus Gagal/Pending. ${failureReason}`
+        },
+        ...prev
+      ]);
+
+      triggerToast(
+        `Transfer gaji ${targetCand.name} berstatus Gagal/Pending (${
+          !isAccountValid ? 'rekening tidak valid' : 'gagal transfer bank'
+        }). Peringatan pembaruan rekening dikirim ke pekerja.`
+      );
+      return;
+    }
+
+    const currentHeld = Number(targetJob.escrowHeld || 0);
+    const deductedFromEscrow = Math.min(currentHeld, grossAmount);
+    const nextHeld = Math.max(0, currentHeld - deductedFromEscrow);
+    const nextDisbursed = Number(targetJob.escrowDisbursed || 0) + grossAmount;
+    const isAllEscrowDisbursed = nextHeld === 0;
+
+    setJobs((prev) =>
+      prev.map((j) =>
+        j.id === targetJob.id
+          ? {
+              ...j,
+              escrowHeld: nextHeld,
+              escrowDisbursed: nextDisbursed,
+              escrowStage: isAllEscrowDisbursed ? 'PAID_H2' : 'HELD',
+              status: isAllEscrowDisbursed ? 'COMPLETED' : j.status
+            }
+          : j
+      )
+    );
+
+    setCandidates((prev) =>
+      prev.map((c) =>
+        c.id === targetCand.id
+          ? {
+              ...c,
+              status: 'Gaji Cair H+2',
+              payoutStatus: 'DISBURSED_H2',
+              payoutReleasedAt: processedAt,
+              payoutEstimatedDate: estimatedArrival,
+              payoutBankAccount: resolvedBankAccount,
+              payoutGrossAmount: grossAmount,
+              payoutFeeAmount: serviceFee,
+              payoutNetAmount: netToWorker,
+              payoutFailureReason: ''
+            }
+          : c
+      )
+    );
+
+    setApplications((prev) =>
+      prev.map((a) =>
+        isApplicationLinkedToCandidate(a, targetCand)
+          ? {
+              ...a,
+              status: 'Gaji Cair H+2',
+              payoutStatus: 'DISBURSED_H2',
+              payoutReleasedAt: processedAt,
+              payoutEstimatedDate: estimatedArrival,
+              payoutBankAccount: resolvedBankAccount,
+              payoutGrossAmount: grossAmount,
+              payoutFeeAmount: serviceFee,
+              payoutNetAmount: netToWorker,
+              payoutFailureReason: ''
+            }
+          : a
+      )
+    );
+
+    recordTransaction(
+      'PAYOUT_H2',
+      `Transfer Gaji Otomatis H+2: ${targetCand.name} (${targetJob.title})`,
+      resolvedBankAccount,
+      netToWorker,
+      'Diproses Cair H+2',
+      null,
+      {
+        description: `Transfer gaji otomatis H+2 — ${targetCand.name} (${targetJob.title})`,
+        quantity: 1,
+        unitPrice: grossAmount,
+        amount: netToWorker,
+        grossAmount,
+        serviceFee,
+        netAmount: netToWorker,
+        bankAccount: resolvedBankAccount,
+        workerName: targetCand.name,
+        estimatedArrival
+      }
+    );
+
+    setWorkerNotifications((prev) => [
+      {
+        id: `notif-payout-ok-${Date.now()}-${targetCand.id}`,
+        type: 'PAYOUT_SUCCESS',
+        title: 'Pekerjaan Selesai • Gaji Diproses Cair Maksimal H+2',
+        workerId: targetCand.workerId,
+        workerName: targetCand.name,
+        jobId: targetJob.id,
+        jobTitle: targetJob.title,
+        createdAt: processedAt,
+        message: `Pekerjaan "${targetJob.title}" ditandai Selesai oleh ${targetJob.company}. Upah kotor ${formatRupiah(
+          grossAmount
+        )} dikurangi service fee 10% (${formatRupiah(
+          serviceFee
+        )}) = bersih ${formatRupiah(
+          netToWorker
+        )} diproses otomatis ke ${resolvedBankAccount} (maksimal 2 hari / estimasi tiba ${estimatedArrival}).`
+      },
+      ...prev
+    ]);
+
+    triggerToast(
+      `Pekerjaan selesai untuk ${targetCand.name}! Gaji bersih ${formatRupiah(
+        netToWorker
+      )} (potong service fee 10% = ${formatRupiah(
+        serviceFee
+      )}) diproses cair maks. H+2 ke ${resolvedBankAccount}.`
+    );
+  };
+
   const handleCreateJobSubmit = (e) => {
     e.preventDefault();
     if (
@@ -3312,6 +3977,7 @@ export default function App() {
       ...draftJobPayload,
       id: 'job-' + Date.now(),
       escrowHeld: escrowNeeded,
+      escrowDisbursed: 0,
       escrowStage: 'HELD',
       status: 'OPEN'
     };
@@ -3560,7 +4226,9 @@ export default function App() {
 
   // US-12: Applicant CRUD ("Kelola Pelamar") & Document Handlers
   const handleOpenCreateApplicant = () => {
-    const defaultJob = jobs.find((j) => j.status !== 'CLOSED') || jobs[0];
+    const defaultJob =
+      jobs.find((j) => j.status !== 'CLOSED' && j.status !== 'COMPLETED') ||
+      jobs[0];
     setApplicantFormError('');
     setApplicantCrudModal({
       mode: 'create',
@@ -3572,6 +4240,7 @@ export default function App() {
         email: '',
         phone: '',
         city: '',
+        bankAccount: '',
         roleTarget: defaultJob?.title || 'Warehouse Packer (Night Shift)',
         exp: 85,
         avail: 88,
@@ -3661,6 +4330,7 @@ export default function App() {
       email: d.email?.trim() || 'kandidat@harian.id',
       phone: d.phone.trim(),
       city: d.city.trim(),
+      bankAccount: d.bankAccount?.trim() || '',
       exp: Math.min(100, Math.max(0, Number(d.exp || 80))),
       avail: Math.min(100, Math.max(0, Number(d.avail || 80))),
       dist: Math.min(100, Math.max(0, Number(d.dist || 80))),
@@ -3795,8 +4465,8 @@ export default function App() {
 
   // US-21: Unduh Laporan Rekrutmen CSV (khusus kandidat diterima; pop-up pesan kosong bila belum ada)
   const handleDownloadCsv = () => {
-    const acceptedCandidates = rankedCandidates.filter(
-      (c) => c.status === 'Diterima'
+    const acceptedCandidates = rankedCandidates.filter((c) =>
+      ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending'].includes(c.status)
     );
     if (acceptedCandidates.length === 0) {
       setEmptyReportModal(true);
@@ -3806,13 +4476,17 @@ export default function App() {
       return;
     }
     const headers = [
-      'Rank,Nama Kandidat,Kontak,Domisili,Posisi,Tanggal Kerja,Jadwal Shift,Upah Harian,Jumlah Berkas,Skor MFEP,Status\n'
+      'Rank,Nama Kandidat,Kontak,Domisili,Rekening Pencairan,Posisi,Tanggal Kerja,Jadwal Shift,Upah Harian,Jumlah Berkas,Skor MFEP,Status\n'
     ];
     const rows = acceptedCandidates.map((c, i) => {
       const matchedJob = jobs.find(
         (j) => j.id === c.jobId || j.title === c.roleTarget
       );
-      return `${i + 1},"${c.name}","${c.phone || '-'}","${c.city || '-'}","${
+      const liveBank =
+        c.workerId === workerProfile.id
+          ? workerProfile.bankAccount || '-'
+          : c.bankAccount || '-';
+      return `${i + 1},"${c.name}","${c.phone || '-'}","${c.city || '-'}","${liveBank}","${
         c.roleTarget
       }","${matchedJob?.workDate || '-'}","${matchedJob?.workTime || '-'}",${
         matchedJob?.rate || 0
@@ -5488,7 +6162,7 @@ export default function App() {
   );
 
   // ============================================================================
-  // 11. RENDER VIEW 3: MEMPERBARUI PROFIL DASAR SESUAI PERAN LOGIN (US-07)
+  // 11. RENDER VIEW 3: MEMPERBARUI PROFIL DASAR (US-07) + PENGALAMAN & REKENING (US-11)
   // ============================================================================
   const renderProfileView = () => {
     if (!authenticatedRole) return null;
@@ -5502,6 +6176,29 @@ export default function App() {
     const hEmptyIndustry = profileSubmittedOnce && !hrdProfileDraft.industry?.trim();
     const hEmptyContact = profileSubmittedOnce && !hrdProfileDraft.picContact?.trim();
     const hEmptyDesc = profileSubmittedOnce && !hrdProfileDraft.description?.trim();
+
+    const bankValidation = validateBankAccountFields(bankFormDraft);
+    const errBankName = bankSubmittedOnce ? bankValidation.errors.bankName : '';
+    const errBankNumber = bankSubmittedOnce
+      ? bankValidation.errors.accountNumber
+      : '';
+    const errBankHolder = bankSubmittedOnce
+      ? bankValidation.errors.accountHolder
+      : '';
+    const isWorkerBankCurrentlyValid = isValidFormattedBankAccount(
+      workerProfile.bankAccount
+    );
+    const workerExperiences = Array.isArray(workerProfile.experiences)
+      ? workerProfile.experiences
+      : [];
+    const currentExpMfepScore = computeExperienceMfepScore(workerExperiences);
+    const hasPendingFailedPayout = applications.some(
+      (a) => a.status === 'Gagal/Pending'
+    );
+
+    const errExpRole = expSubmittedOnce && !expFormDraft.role?.trim();
+    const errExpCompany = expSubmittedOnce && !expFormDraft.company?.trim();
+    const errExpPeriod = expSubmittedOnce && !expFormDraft.period?.trim();
 
     return (
       <section
@@ -5530,10 +6227,16 @@ export default function App() {
                 </span>
               </span>
               <h2 id="profileFormHeading" className="heading-tight text-2xl">
-                Perbarui Profil Dasar {isWorkerTab ? 'Pekerja Harian' : 'Instansi / HRD'}
+                {isWorkerTab && profileStep === 2
+                  ? 'Riwayat Pengalaman Kerja & Rekening Bank'
+                  : `Perbarui Profil Dasar ${
+                      isWorkerTab ? 'Pekerja Harian' : 'Instansi / HRD'
+                    }`}
               </h2>
               <p className="text-xs sm:text-sm mt-0.5">
-                Isi nama, kontak aktif, dan deskripsi singkat secara lengkap lalu tekan Simpan.
+                {isWorkerTab && profileStep === 2
+                  ? 'Kelola pengalaman kerja profesional (terbaca otomatis oleh MFEP) dan rekening bank valid untuk pencairan gaji otomatis H+2.'
+                  : 'Isi nama, kontak aktif, dan deskripsi singkat secara lengkap lalu tekan Simpan.'}
               </p>
             </div>
             <button
@@ -5549,6 +6252,51 @@ export default function App() {
             </button>
           </div>
 
+          {/* Worker Profile Sub-Navigation Tabs: US-07 & US-11 */}
+          {isWorkerTab && (
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-6"
+              role="tablist"
+              aria-label="Bagian profil pekerja"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={profileStep === 1}
+                onClick={() => setProfileStep(1)}
+                className={
+                  profileStep === 1
+                    ? 'btn-pill-primary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-2'
+                    : 'btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-2'
+                }
+              >
+                <User className="w-4 h-4" />
+                <span>01 &bull; Profil Dasar</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={profileStep === 2}
+                onClick={() => setProfileStep(2)}
+                className={
+                  profileStep === 2
+                    ? 'btn-pill-primary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-2'
+                    : 'btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-2'
+                }
+              >
+                <Briefcase className="w-4 h-4" />
+                <span>
+                  02 &bull; Pengalaman &amp; Rekening ({workerExperiences.length})
+                </span>
+                {(!isWorkerBankCurrentlyValid || hasPendingFailedPayout) && (
+                  <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+                )}
+              </button>
+            </div>
+          )}
+
+          {(!isWorkerTab || profileStep === 1) ? (
+            <>
           {profileFormFeedback && (
             <div
               role="alert"
@@ -5945,6 +6693,15 @@ export default function App() {
                   Tanda (*) wajib diisi sebelum menekan tombol Simpan.
                 </span>
                 <div className="flex flex-wrap items-center gap-2.5">
+                  {isWorkerTab && (
+                    <button
+                      type="button"
+                      onClick={() => setProfileStep(2)}
+                      className="btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm"
+                    >
+                      Kelola Pengalaman &amp; Rekening &rarr;
+                    </button>
+                  )}
                   <button
                     type="submit"
                     className="btn-pill-primary px-7 py-2.5 text-xs sm:text-sm inline-flex items-center gap-2"
@@ -5955,6 +6712,590 @@ export default function App() {
                 </div>
               </div>
             </form>
+            </>
+          ) : (
+            /* US-11: Worker Experience History & Bank Account Panel */
+            <div className="space-y-6">
+              {/* Sub-Card A: Nomor Rekening Bank / E-Wallet Pencairan Gaji */}
+              <div
+                className="p-5 sm:p-6 rounded-2xl border space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg-soft)',
+                  borderColor: hasPendingFailedPayout || !isWorkerBankCurrentlyValid
+                    ? '#FCA5A5'
+                    : 'var(--border)'
+                }}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-accent-primary uppercase tracking-wide">
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>Rekening Pencairan Gaji Otomatis H+2 (US-11)</span>
+                    </span>
+                    <h3 className="heading-tight text-lg mt-0.5">
+                      Nomor Rekening Bank / E-Wallet
+                    </h3>
+                    <p className="text-xs text-[#526382] mt-0.5">
+                      Digunakan otomatis saat HRD menandai pekerjaan selesai (bersih 90% setelah service fee 10%).
+                    </p>
+                  </div>
+                  <span
+                    className="text-[11px] font-semibold px-3 py-1 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: isWorkerBankCurrentlyValid
+                        ? 'rgba(220, 252, 231, 0.95)'
+                        : 'rgba(254, 226, 226, 0.95)',
+                      color: isWorkerBankCurrentlyValid ? '#15803D' : '#B91C1C'
+                    }}
+                  >
+                    {isWorkerBankCurrentlyValid
+                      ? 'Rekening Valid • Siap Cair H+2'
+                      : 'Rekening Belum Valid'}
+                  </span>
+                </div>
+
+                {hasPendingFailedPayout && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-xl border border-red-300 bg-red-50/90 text-red-900 text-xs font-semibold flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                    <span>
+                      Ada pencairan gaji berstatus <strong>Gagal/Pending</strong>. Pastikan nomor rekening di bawah berformat valid lalu klik Simpan Rekening agar HRD dapat memproses ulang transfer H+2.
+                    </span>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-white/80 border border-[#DCE8FD] text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[#526382]">Rekening tersimpan saat ini:</span>
+                  <strong className="font-mono-metric text-[#091326]">
+                    {workerProfile.bankAccount || 'Belum diatur (tidak valid untuk transfer)'}
+                  </strong>
+                </div>
+
+                {bankFormFeedback && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2"
+                    style={{
+                      backgroundColor:
+                        bankFormFeedback.type === 'error'
+                          ? 'rgba(254, 226, 226, 0.92)'
+                          : 'rgba(220, 252, 231, 0.92)',
+                      borderColor:
+                        bankFormFeedback.type === 'error' ? '#DC2626' : '#16A34A',
+                      color:
+                        bankFormFeedback.type === 'error' ? '#991B1B' : '#166534'
+                    }}
+                  >
+                    {bankFormFeedback.type === 'error' ? (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{bankFormFeedback.message}</span>
+                  </div>
+                )}
+
+                <form
+                  ref={bankFormRef}
+                  noValidate
+                  onSubmit={handleSaveBankAccount}
+                  className="space-y-3.5"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <label
+                        htmlFor="profBankProvider"
+                        className="block text-xs font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        Bank / E-Wallet *
+                      </label>
+                      <span
+                        id="bankProviderHint"
+                        className="block text-[11px] text-[#526382] mb-1"
+                      >
+                        Pilih penyedia rekening tujuan
+                      </span>
+                      <select
+                        id="profBankProvider"
+                        data-invalid={errBankName ? 'true' : 'false'}
+                        aria-invalid={errBankName ? 'true' : 'false'}
+                        aria-describedby={
+                          errBankName
+                            ? 'bankProviderHint errBankProvider'
+                            : 'bankProviderHint'
+                        }
+                        value={bankFormDraft.bankName}
+                        onChange={(e) => {
+                          setBankFormDraft({
+                            ...bankFormDraft,
+                            bankName: e.target.value
+                          });
+                          if (bankFormFeedback?.type === 'error') {
+                            setBankFormFeedback(null);
+                          }
+                        }}
+                        className={`frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none ${
+                          errBankName ? 'field-invalid' : ''
+                        }`}
+                      >
+                        {BANK_PROVIDER_OPTIONS.map((provider) => (
+                          <option key={provider} value={provider}>
+                            {provider}
+                          </option>
+                        ))}
+                      </select>
+                      {errBankName && (
+                        <span
+                          id="errBankProvider"
+                          className="block text-[11px] font-semibold text-red-600 mt-1"
+                        >
+                          Error: {errBankName}
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="profBankNumber"
+                        className="block text-xs font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        Nomor Rekening *
+                      </label>
+                      <span
+                        id="bankNumberHint"
+                        className="block text-[11px] text-[#526382] mb-1"
+                      >
+                        Format: 8&ndash;16 digit angka
+                      </span>
+                      <input
+                        id="profBankNumber"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]{8,16}"
+                        maxLength={16}
+                        data-invalid={errBankNumber ? 'true' : 'false'}
+                        aria-invalid={errBankNumber ? 'true' : 'false'}
+                        aria-describedby={
+                          errBankNumber
+                            ? 'bankNumberHint errBankNumber'
+                            : 'bankNumberHint'
+                        }
+                        value={bankFormDraft.accountNumber}
+                        onChange={(e) => {
+                          setBankFormDraft({
+                            ...bankFormDraft,
+                            accountNumber: e.target.value
+                          });
+                          if (bankFormFeedback?.type === 'error') {
+                            setBankFormFeedback(null);
+                          }
+                        }}
+                        placeholder="Contoh: 7410889210"
+                        className={`frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-mono-metric focus:outline-none ${
+                          errBankNumber ? 'field-invalid' : ''
+                        }`}
+                      />
+                      {errBankNumber && (
+                        <span
+                          id="errBankNumber"
+                          className="block text-[11px] font-semibold text-red-600 mt-1"
+                        >
+                          Error: {errBankNumber}
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="profBankHolder"
+                        className="block text-xs font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        Nama Pemilik (Atas Nama) *
+                      </label>
+                      <span
+                        id="bankHolderHint"
+                        className="block text-[11px] text-[#526382] mb-1"
+                      >
+                        Sesuai buku tabungan / akun
+                      </span>
+                      <input
+                        id="profBankHolder"
+                        type="text"
+                        data-invalid={errBankHolder ? 'true' : 'false'}
+                        aria-invalid={errBankHolder ? 'true' : 'false'}
+                        aria-describedby={
+                          errBankHolder
+                            ? 'bankHolderHint errBankHolder'
+                            : 'bankHolderHint'
+                        }
+                        value={bankFormDraft.accountHolder}
+                        onChange={(e) => {
+                          setBankFormDraft({
+                            ...bankFormDraft,
+                            accountHolder: e.target.value
+                          });
+                          if (bankFormFeedback?.type === 'error') {
+                            setBankFormFeedback(null);
+                          }
+                        }}
+                        placeholder="Contoh: Budi Santoso"
+                        className={`frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none ${
+                          errBankHolder ? 'field-invalid' : ''
+                        }`}
+                      />
+                      {errBankHolder && (
+                        <span
+                          id="errBankHolder"
+                          className="block text-[11px] font-semibold text-red-600 mt-1"
+                        >
+                          Error: {errBankHolder}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleClearBankAccountForTest}
+                      className="text-xs font-semibold text-amber-800 hover:underline"
+                    >
+                      Kosongkan Rekening (Uji Gagal Transfer US-19)
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-pill-primary px-5 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Simpan Rekening Bank</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Sub-Card B: Riwayat Pengalaman Kerja Profesional */}
+              <div
+                className="p-5 sm:p-6 rounded-2xl border space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg-soft)',
+                  borderColor: 'var(--border)'
+                }}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-accent-primary uppercase tracking-wide">
+                      <Award className="w-3.5 h-3.5" />
+                      <span>Sinkron Otomatis ke Penilaian MFEP (Bobot 40%)</span>
+                    </span>
+                    <h3 className="heading-tight text-lg mt-0.5">
+                      Riwayat Pengalaman Kerja Profesional
+                    </h3>
+                    <p className="text-xs text-[#526382] mt-0.5">
+                      Tambahkan, ubah, atau hapus riwayat kerja Anda agar terdokumentasi dan langsung terbaca oleh modul penilaian MFEP.
+                    </p>
+                  </div>
+                  <span
+                    className="text-xs font-mono-metric font-bold px-3 py-1 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: 'var(--primary-light)',
+                      color: 'var(--primary)'
+                    }}
+                  >
+                    Skor Pengalaman MFEP: {currentExpMfepScore}/100
+                  </span>
+                </div>
+
+                {expFormFeedback && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2"
+                    style={{
+                      backgroundColor:
+                        expFormFeedback.type === 'error'
+                          ? 'rgba(254, 226, 226, 0.92)'
+                          : 'rgba(220, 252, 231, 0.92)',
+                      borderColor:
+                        expFormFeedback.type === 'error' ? '#DC2626' : '#16A34A',
+                      color:
+                        expFormFeedback.type === 'error' ? '#991B1B' : '#166534'
+                    }}
+                  >
+                    {expFormFeedback.type === 'error' ? (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{expFormFeedback.message}</span>
+                  </div>
+                )}
+
+                {/* Existing Experiences List */}
+                <div className="space-y-2.5">
+                  {workerExperiences.length === 0 ? (
+                    <div className="p-5 rounded-xl border border-dashed border-[#CBDDFC] bg-white/60 text-center text-xs text-[#526382]">
+                      Belum ada riwayat pengalaman kerja tersimpan. Tambahkan pengalaman pertama Anda di formulir bawah untuk menaikkan skor MFEP.
+                    </div>
+                  ) : (
+                    workerExperiences.map((expItem) => (
+                      <div
+                        key={expItem.id}
+                        className="p-4 rounded-xl bg-white/85 border border-[#DCE8FD] flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-bold text-[#091326]">
+                              {expItem.role}
+                            </h4>
+                            <span className="text-[11px] font-mono-metric px-2 py-0.5 rounded-full bg-[#EBF2FF] text-[#1D6FE8] font-semibold">
+                              {expItem.period}
+                            </span>
+                          </div>
+                          <div className="text-xs font-semibold text-[#334463]">
+                            {expItem.company}
+                          </div>
+                          {expItem.description && (
+                            <p className="text-xs text-[#526382] leading-relaxed pt-1">
+                              {expItem.description}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditExperience(expItem)}
+                            className="btn-pill-secondary px-3 py-1.5 text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3 text-accent-primary" />
+                            <span>Ubah</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteExperience(expItem.id)}
+                            className="btn-pill-secondary px-3 py-1.5 text-[11px] inline-flex items-center gap-1 text-red-600"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Add / Edit Experience Form */}
+                <form
+                  ref={expFormRef}
+                  noValidate
+                  onSubmit={handleSaveExperience}
+                  className="pt-4 border-t border-[#DCE8FD] space-y-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-[#091326] uppercase tracking-wide">
+                      {editingExpId
+                        ? 'Ubah Riwayat Pengalaman Kerja'
+                        : '+ Tambah Pengalaman Kerja Baru'}
+                    </h4>
+                    {editingExpId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingExpId(null);
+                          setExpFormDraft({
+                            role: '',
+                            company: '',
+                            period: '',
+                            description: ''
+                          });
+                          setExpSubmittedOnce(false);
+                          setExpFormFeedback(null);
+                        }}
+                        className="text-xs font-semibold text-[#526382] hover:text-[#091326]"
+                      >
+                        Batal Ubah
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div>
+                      <label
+                        htmlFor="expRoleInput"
+                        className="block text-xs font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        Posisi / Jabatan *
+                      </label>
+                      <input
+                        id="expRoleInput"
+                        type="text"
+                        data-invalid={errExpRole ? 'true' : 'false'}
+                        aria-invalid={errExpRole ? 'true' : 'false'}
+                        aria-describedby={errExpRole ? 'errExpRole' : undefined}
+                        value={expFormDraft.role}
+                        onChange={(e) => {
+                          setExpFormDraft({
+                            ...expFormDraft,
+                            role: e.target.value
+                          });
+                          if (expFormFeedback?.type === 'error') {
+                            setExpFormFeedback(null);
+                          }
+                        }}
+                        placeholder="Contoh: Crew Event / Packer"
+                        className={`frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none ${
+                          errExpRole ? 'field-invalid' : ''
+                        }`}
+                      />
+                      {errExpRole && (
+                        <span
+                          id="errExpRole"
+                          className="block text-[11px] font-semibold text-red-600 mt-1"
+                        >
+                          Error: Posisi kerja wajib diisi.
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="expCompanyInput"
+                        className="block text-xs font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        Perusahaan / Instansi *
+                      </label>
+                      <input
+                        id="expCompanyInput"
+                        type="text"
+                        data-invalid={errExpCompany ? 'true' : 'false'}
+                        aria-invalid={errExpCompany ? 'true' : 'false'}
+                        aria-describedby={
+                          errExpCompany ? 'errExpCompany' : undefined
+                        }
+                        value={expFormDraft.company}
+                        onChange={(e) => {
+                          setExpFormDraft({
+                            ...expFormDraft,
+                            company: e.target.value
+                          });
+                          if (expFormFeedback?.type === 'error') {
+                            setExpFormFeedback(null);
+                          }
+                        }}
+                        placeholder="Contoh: PT Logistik Nusantara"
+                        className={`frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none ${
+                          errExpCompany ? 'field-invalid' : ''
+                        }`}
+                      />
+                      {errExpCompany && (
+                        <span
+                          id="errExpCompany"
+                          className="block text-[11px] font-semibold text-red-600 mt-1"
+                        >
+                          Error: Nama perusahaan wajib diisi.
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="expPeriodInput"
+                        className="block text-xs font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        Periode Kerja *
+                      </label>
+                      <input
+                        id="expPeriodInput"
+                        type="text"
+                        data-invalid={errExpPeriod ? 'true' : 'false'}
+                        aria-invalid={errExpPeriod ? 'true' : 'false'}
+                        aria-describedby={
+                          errExpPeriod ? 'errExpPeriod' : undefined
+                        }
+                        value={expFormDraft.period}
+                        onChange={(e) => {
+                          setExpFormDraft({
+                            ...expFormDraft,
+                            period: e.target.value
+                          });
+                          if (expFormFeedback?.type === 'error') {
+                            setExpFormFeedback(null);
+                          }
+                        }}
+                        placeholder="Contoh: Jan 2025 - Agu 2025"
+                        className={`frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none ${
+                          errExpPeriod ? 'field-invalid' : ''
+                        }`}
+                      />
+                      {errExpPeriod && (
+                        <span
+                          id="errExpPeriod"
+                          className="block text-[11px] font-semibold text-red-600 mt-1"
+                        >
+                          Error: Periode kerja wajib diisi.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="expDescInput"
+                      className="block text-xs font-semibold mb-1"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      Ringkasan Tugas &amp; Pencapaian (Opsional)
+                    </label>
+                    <textarea
+                      id="expDescInput"
+                      rows="2"
+                      aria-invalid="false"
+                      value={expFormDraft.description}
+                      onChange={(e) =>
+                        setExpFormDraft({
+                          ...expFormDraft,
+                          description: e.target.value
+                        })
+                      }
+                      placeholder="Contoh: Mengelola sortir 400+ paket/shift dengan akurasi pemindaian barcode 99%."
+                      className="frosted-input w-full px-3.5 py-2 rounded-xl text-xs sm:text-sm focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setProfileStep(1)}
+                      className="btn-pill-secondary px-4 py-2 text-xs"
+                    >
+                      &larr; Kembali ke Profil Dasar
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-pill-primary px-5 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
+                    >
+                      {editingExpId ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <Plus className="w-4 h-4" />
+                      )}
+                      <span>
+                        {editingExpId
+                          ? 'Simpan Perubahan Pengalaman'
+                          : 'Tambah Pengalaman Kerja'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       </section>
     );
@@ -6039,11 +7380,19 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => openProfileEditor()}
+                onClick={() => openProfileEditor(1)}
                 className="btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
               >
                 <Pencil className="w-3.5 h-3.5 text-accent-primary" />
                 <span>Perbarui Profil</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openProfileEditor(2)}
+                className="btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
+              >
+                <Wallet className="w-3.5 h-3.5 text-accent-primary" />
+                <span>Pengalaman &amp; Rekening</span>
               </button>
             </div>
           </div>
@@ -6053,15 +7402,17 @@ export default function App() {
               aria-label="Notifikasi pekerja"
               className="space-y-3 mb-6"
             >
-              {visibleWorkerNotifications.slice(0, 3).map((notification) => {
+              {visibleWorkerNotifications.slice(0, 4).map((notification) => {
                 const isRejected = notification.decision === 'Ditolak';
+                const isPayoutFailed = notification.type === 'PAYOUT_FAILED';
+                const isPayoutSuccess = notification.type === 'PAYOUT_SUCCESS';
                 const isDecision = notification.type === 'DECISION';
                 return (
                   <article
                     key={notification.id}
                     role="status"
                     className={`harian-surface-card p-5 border-l-4 ${
-                      isRejected
+                      isRejected || isPayoutFailed
                         ? 'border-red-500'
                         : isDecision
                         ? 'border-[#1D6FE8]'
@@ -6071,10 +7422,12 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                       <h3
                         className={`text-sm font-bold ${
-                          isRejected
+                          isRejected || isPayoutFailed
                             ? 'text-red-700'
                             : isDecision
                             ? 'text-[#1D6FE8]'
+                            : isPayoutSuccess
+                            ? 'text-emerald-700'
                             : 'text-emerald-800'
                         }`}
                       >
@@ -6101,6 +7454,18 @@ export default function App() {
                     <p className="text-xs leading-relaxed">
                       {notification.message}
                     </p>
+                    {isPayoutFailed && (
+                      <div className="mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => openProfileEditor(2)}
+                          className="btn-pill-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1"
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Perbarui Rekening Bank &rarr;</span>
+                        </button>
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -6721,50 +8086,107 @@ export default function App() {
               </div>
             </div>
           ) : (
-            /* Worker Sub-Tab: Real-Time Application Tracking & Attached Docs (US-15, US-16) */
+            /* Worker Sub-Tab: Real-Time Application Tracking, Attached Docs & H+2 Payout Status (US-15, US-16, US-19) */
             <div className="harian-surface-card p-6 sm:p-8">
               <div
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-5 mb-6 border-b"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 mb-6 border-b"
                 style={{ borderColor: 'var(--border)' }}
               >
                 <div>
                   <h3 className="heading-tight text-xl">
-                    Pelacakan Status Lamaran Real-Time
+                    Pelacakan Status Lamaran &amp; Pencairan Gaji H+2
                   </h3>
                   <p className="text-xs sm:text-sm">
-                    Berkas persyaratan Anda terhubung langsung ke HRD. Lamaran berstatus Pending dapat dibatalkan kapan saja.
+                    Berkas persyaratan terhubung ke HRD. Setelah pekerjaan ditandai Selesai, gaji bersih 90% diproses otomatis maks. H+2 ke rekening Anda.
                   </p>
                 </div>
-                <span
-                  className="text-xs font-mono-metric font-semibold px-3.5 py-1.5 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--primary-light)',
-                    color: 'var(--primary)'
-                  }}
-                >
-                  Total Lamaran: {applications.length}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openProfileEditor(2)}
+                    className="text-xs font-semibold px-3.5 py-1.5 rounded-full border inline-flex items-center gap-1.5 transition hover:opacity-90"
+                    style={{
+                      backgroundColor: isValidFormattedBankAccount(
+                        workerProfile.bankAccount
+                      )
+                        ? 'rgba(220, 252, 231, 0.92)'
+                        : 'rgba(254, 226, 226, 0.92)',
+                      borderColor: isValidFormattedBankAccount(
+                        workerProfile.bankAccount
+                      )
+                        ? '#86EFAC'
+                        : '#FCA5A5',
+                      color: isValidFormattedBankAccount(
+                        workerProfile.bankAccount
+                      )
+                        ? '#15803D'
+                        : '#B91C1C'
+                    }}
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>
+                      {isValidFormattedBankAccount(workerProfile.bankAccount)
+                        ? `Rekening: ${workerProfile.bankAccount}`
+                        : 'Rekening Belum Valid • Perbarui'}
+                    </span>
+                  </button>
+                  <span
+                    className="text-xs font-mono-metric font-semibold px-3.5 py-1.5 rounded-full"
+                    style={{
+                      backgroundColor: 'var(--primary-light)',
+                      color: 'var(--primary)'
+                    }}
+                  >
+                    Total Lamaran: {applications.length}
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-4">
                 {applications.map((app) => {
-                  const netSalary = app.rate * 0.9;
+                  const grossRate = Number(app.payoutGrossAmount || app.rate || 0);
+                  const serviceFee =
+                    app.payoutFeeAmount ?? Math.round(grossRate * 0.1);
+                  const netSalary =
+                    app.payoutNetAmount ?? grossRate - serviceFee;
+                  const isPaidOut = app.status === 'Gaji Cair H+2';
+                  const isPayoutFailed = app.status === 'Gagal/Pending';
+                  const isAccepted = app.status === 'Diterima';
+                  const isRejected = app.status === 'Ditolak';
+                  const isCancelled = app.status === 'Dibatalkan';
+
                   return (
                     <div
                       key={app.id}
                       className="p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                       style={{
                         backgroundColor: 'var(--bg-soft)',
-                        borderColor: 'var(--border)'
+                        borderColor: isPayoutFailed
+                          ? '#FCA5A5'
+                          : isPaidOut
+                          ? '#86EFAC'
+                          : 'var(--border)'
                       }}
                     >
-                      <div className="space-y-1.5">
+                      <div className="space-y-1.5 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             className="text-xs font-semibold px-3 py-0.5 rounded-full"
                             style={{
-                              backgroundColor: 'var(--primary-light)',
-                              color: 'var(--primary)'
+                              backgroundColor: isPaidOut || isAccepted
+                                ? 'rgba(220, 252, 231, 0.95)'
+                                : isPayoutFailed || isRejected
+                                ? 'rgba(254, 226, 226, 0.95)'
+                                : isCancelled
+                                ? '#E2E8F0'
+                                : 'var(--primary-light)',
+                              color: isPaidOut || isAccepted
+                                ? '#15803D'
+                                : isPayoutFailed || isRejected
+                                ? '#B91C1C'
+                                : isCancelled
+                                ? '#475569'
+                                : 'var(--primary)'
                             }}
                           >
                             Status: {app.status}
@@ -6777,13 +8199,69 @@ export default function App() {
                         <div className="text-xs">
                           {app.company} &bull; Upah Harian:{' '}
                           <span className="font-mono-metric">
-                            {formatRupiah(app.rate)}
+                            {formatRupiah(grossRate)}
                           </span>{' '}
-                          &bull; Estimasi Bersih (Potong 10%):{' '}
+                          &bull; Service Fee 10%:{' '}
+                          <span className="font-mono-metric text-[#526382]">
+                            -{formatRupiah(serviceFee)}
+                          </span>{' '}
+                          &bull; Bersih (90%):{' '}
                           <strong className="font-mono-metric text-accent-primary">
                             {formatRupiah(netSalary)}
                           </strong>
                         </div>
+
+                        {isPaidOut && (
+                          <div className="mt-2 p-3.5 rounded-xl bg-emerald-50/90 border border-emerald-200 text-xs text-emerald-950 space-y-1">
+                            <div className="font-bold text-emerald-800 inline-flex items-center gap-1.5">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>
+                                Pekerjaan Selesai &bull; Transfer Otomatis Diproses Maksimal H+2
+                              </span>
+                            </div>
+                            <div className="text-[11px] leading-relaxed">
+                              Rekening Tujuan:{' '}
+                              <strong className="font-mono-metric">
+                                {app.payoutBankAccount || workerProfile.bankAccount}
+                              </strong>{' '}
+                              &bull; Diproses:{' '}
+                              <strong>{app.payoutReleasedAt || 'Baru saja'}</strong>
+                              {app.payoutEstimatedDate && (
+                                <>
+                                  {' '}
+                                  &bull; Estimasi Tiba Maks.:{' '}
+                                  <strong>{app.payoutEstimatedDate}</strong>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {isPayoutFailed && (
+                          <div
+                            role="alert"
+                            className="mt-2 p-3.5 rounded-xl bg-red-50/95 border border-red-300 text-xs text-red-900 space-y-2"
+                          >
+                            <div className="font-bold text-red-800 inline-flex items-center gap-1.5">
+                              <AlertCircle className="w-4 h-4 shrink-0" />
+                              <span>
+                                Transfer Gaji Gagal/Pending &mdash; Pembaruan Rekening Diperlukan
+                              </span>
+                            </div>
+                            <p className="text-[11px] leading-relaxed">
+                              {app.payoutFailureReason ||
+                                'Rekening bank tujuan tidak valid atau gagal diproses. Mohon perbarui nomor rekening Anda di profil.'}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => openProfileEditor(2)}
+                              className="btn-pill-primary px-3.5 py-1.5 text-[11px] inline-flex items-center gap-1"
+                            >
+                              <Wallet className="w-3.5 h-3.5" />
+                              <span>Perbarui Rekening Bank &rarr;</span>
+                            </button>
+                          </div>
+                        )}
 
                         {Array.isArray(app.documents) &&
                           app.documents.length > 0 && (
@@ -6822,6 +8300,19 @@ export default function App() {
                           >
                             Batalkan Lamaran
                           </button>
+                        ) : isPaidOut ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full border border-emerald-300 bg-emerald-50 text-emerald-800">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Gaji Cair Maks. H+2</span>
+                          </span>
+                        ) : isPayoutFailed ? (
+                          <button
+                            type="button"
+                            onClick={() => openProfileEditor(2)}
+                            className="btn-pill-secondary px-4 py-2 text-xs text-red-700 border-red-300"
+                          >
+                            Perbarui Rekening
+                          </button>
                         ) : (
                           <span
                             className="text-xs font-semibold px-4 py-2 rounded-full border bg-white"
@@ -6831,7 +8322,7 @@ export default function App() {
                             }}
                           >
                             {app.status === 'Diterima'
-                              ? 'Diterima HRD • Tidak dapat dibatalkan'
+                              ? 'Diterima HRD • Menunggu Pekerjaan Selesai'
                               : app.status === 'Dibatalkan'
                               ? 'Dibatalkan'
                               : 'Keputusan Terkunci'}
@@ -6850,15 +8341,25 @@ export default function App() {
   };
 
   // ============================================================================
-  // 13. RENDER VIEW 5: PORTAL PERUSAHAAN / HRD (US-07, US-08, US-12, US-13, US-14, US-17, US-18, US-21)
+  // 13. RENDER VIEW 5: PORTAL PERUSAHAAN / HRD (US-07, US-08, US-12, US-13, US-14, US-17, US-18, US-19, US-21)
   // ============================================================================
   const renderHrdPortalView = () => {
     const totalEscrowHeld = jobs
       .filter((j) => j.escrowStage === 'HELD')
       .reduce((acc, j) => acc + Number(j.escrowHeld || 0), 0);
+    const totalPaidOutGross = jobs.reduce(
+      (acc, j) => acc + Number(j.escrowDisbursed || 0),
+      0
+    );
+    const totalServiceFeeCollected = Math.round(totalPaidOutGross * 0.1);
+    const totalPaidOutNet = totalPaidOutGross - totalServiceFeeCollected;
+    const totalPaidOutWorkers = candidates.filter(
+      (c) => c.status === 'Gaji Cair H+2'
+    ).length;
     const unpaidJobs = jobs.filter(
       (j) =>
         j.status !== 'CLOSED' &&
+        j.status !== 'COMPLETED' &&
         (j.escrowStage === 'UNPAID' || j.escrowStage === 'FAILED')
     );
     const totalUnpaidBills = unpaidJobs.reduce(
@@ -7113,6 +8614,12 @@ export default function App() {
                       })`
                     },
                     {
+                      id: 'COMPLETED',
+                      label: `Selesai H+2 (${
+                        jobs.filter((j) => j.status === 'COMPLETED').length
+                      })`
+                    },
+                    {
                       id: 'CLOSED',
                       label: `Ditutup (${
                         jobs.filter((j) => j.status === 'CLOSED').length
@@ -7144,6 +8651,9 @@ export default function App() {
                   ) : (
                     hrdFilteredJobs.map((job) => {
                       const isClosed = job.status === 'CLOSED';
+                      const isCompleted =
+                        job.status === 'COMPLETED' ||
+                        job.escrowStage === 'PAID_H2';
                       const isUnpaid = job.escrowStage === 'UNPAID';
                       const isFailed = job.escrowStage === 'FAILED';
 
@@ -7166,12 +8676,16 @@ export default function App() {
                                   backgroundColor:
                                     isClosed || isFailed
                                       ? 'rgba(254, 226, 226, 0.9)'
+                                      : isCompleted
+                                      ? 'rgba(220, 252, 231, 0.95)'
                                       : isUnpaid
                                       ? 'rgba(254, 243, 199, 0.95)'
                                       : 'var(--primary-light)',
                                   color:
                                     isClosed || isFailed
                                       ? '#B91C1C'
+                                      : isCompleted
+                                      ? '#15803D'
                                       : isUnpaid
                                       ? '#B45309'
                                       : 'var(--primary)'
@@ -7179,6 +8693,8 @@ export default function App() {
                               >
                                 {isClosed
                                   ? 'DITUTUP • DISEMBUNYIKAN DARI PELAMAR'
+                                  : isCompleted
+                                  ? 'SELESAI • GAJI CAIR H+2'
                                   : isFailed
                                   ? 'AKTIF • PEMBAYARAN BATAL/GAGAL'
                                   : isUnpaid
@@ -7212,7 +8728,16 @@ export default function App() {
                               <span>Edit</span>
                             </button>
 
-                            {isClosed ? (
+                            {isCompleted ? (
+                              <button
+                                type="button"
+                                onClick={() => setHrdSubTab('escrow')}
+                                className="btn-pill-secondary px-3.5 py-2 text-xs inline-flex items-center gap-1 text-emerald-700"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Lihat Pencairan</span>
+                              </button>
+                            ) : isClosed ? (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -7367,6 +8892,8 @@ export default function App() {
                       <option value="ALL">Semua Status</option>
                       <option value="Pending">Pending</option>
                       <option value="Diterima">Diterima</option>
+                      <option value="Gaji Cair H+2">Gaji Cair H+2</option>
+                      <option value="Gagal/Pending">Gagal/Pending</option>
                       <option value="Ditolak">Ditolak</option>
                     </select>
                   </div>
@@ -7392,13 +8919,34 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    filteredApplicantsList.map((cand) => (
+                    filteredApplicantsList.map((cand) => {
+                      const liveBankAccount =
+                        cand.workerId === workerProfile.id
+                          ? workerProfile.bankAccount || ''
+                          : cand.bankAccount || '';
+                      const isBankValid =
+                        isValidFormattedBankAccount(liveBankAccount);
+                      const candJob = jobs.find(
+                        (j) => j.id === cand.jobId || j.title === cand.roleTarget
+                      );
+                      const canMarkFinished =
+                        candJob &&
+                        candJob.status !== 'CLOSED' &&
+                        (candJob.escrowStage === 'HELD' ||
+                          candJob.escrowStage === 'PAID_H2') &&
+                        (cand.status === 'Diterima' ||
+                          cand.status === 'Gagal/Pending');
+
+                      return (
                       <div
                         key={cand.id}
                         className="p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4"
                         style={{
                           backgroundColor: 'var(--bg-soft)',
-                          borderColor: 'var(--border)'
+                          borderColor:
+                            cand.status === 'Gagal/Pending'
+                              ? '#FCA5A5'
+                              : 'var(--border)'
                         }}
                       >
                         <div className="space-y-1.5 flex-1">
@@ -7407,15 +8955,19 @@ export default function App() {
                               className="text-xs font-semibold px-3 py-0.5 rounded-full"
                               style={{
                                 backgroundColor:
-                                  cand.status === 'Diterima'
+                                  cand.status === 'Diterima' ||
+                                  cand.status === 'Gaji Cair H+2'
                                     ? 'rgba(220, 252, 231, 0.92)'
-                                    : cand.status === 'Ditolak'
+                                    : cand.status === 'Ditolak' ||
+                                      cand.status === 'Gagal/Pending'
                                     ? 'rgba(254, 226, 226, 0.92)'
                                     : 'var(--primary-light)',
                                 color:
-                                  cand.status === 'Diterima'
+                                  cand.status === 'Diterima' ||
+                                  cand.status === 'Gaji Cair H+2'
                                     ? '#15803D'
-                                    : cand.status === 'Ditolak'
+                                    : cand.status === 'Ditolak' ||
+                                      cand.status === 'Gagal/Pending'
                                     ? '#B91C1C'
                                     : 'var(--primary)'
                               }}
@@ -7437,6 +8989,21 @@ export default function App() {
                           <div className="text-xs text-[#334463]">
                             Posisi: <strong>{cand.roleTarget}</strong> &bull;{' '}
                             {cand.phone} &bull; {cand.city}
+                          </div>
+
+                          <div className="text-[11px] flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-[#526382]">
+                              Rekening Gaji:
+                            </span>
+                            <span
+                              className={`font-mono-metric font-semibold ${
+                                isBankValid ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                            >
+                              {isBankValid
+                                ? liveBankAccount
+                                : 'Belum valid / Belum diisi'}
+                            </span>
                           </div>
 
                           {/* Clickable Requirement Document Links */}
@@ -7473,6 +9040,26 @@ export default function App() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {canMarkFinished && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleReleaseWorkerEscrowH2(
+                                  cand.id,
+                                  candJob,
+                                  false
+                                )
+                              }
+                              className="btn-pill-primary px-3.5 py-2 text-xs inline-flex items-center gap-1"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                {cand.status === 'Gagal/Pending'
+                                  ? 'Ulangi Transfer H+2'
+                                  : 'Tandai Selesai (H+2)'}
+                              </span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenEditApplicant(cand)}
@@ -7491,7 +9078,8 @@ export default function App() {
                           </button>
                         </div>
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -7587,7 +9175,7 @@ export default function App() {
               </div>
             )}
 
-            {/* TAB 4: TAGIHAN PEMBAYARAN & VERIFIKASI PAYMENT GATEWAY (US-17 & US-18) */}
+            {/* TAB 4: TAGIHAN PEMBAYARAN, VERIFIKASI GATEWAY & TRANSFER GAJI H+2 (US-17, US-18, US-19) */}
             {(hrdSubTab === 'escrow' || hrdSubTab === 'receipts') && (
               <div className="space-y-6">
                 {hrdSubTab === 'escrow' && (
@@ -7599,13 +9187,13 @@ export default function App() {
                   >
                     <div>
                       <span className="text-xs font-semibold text-accent-primary">
-                        Pemroses Pembayaran Terintegrasi (US-17 &amp; US-18)
+                        Payment Gateway Escrow &amp; Transfer Gaji Otomatis H+2 (US-17, US-18, US-19)
                       </span>
                       <h2 className="heading-tight text-2xl">
-                        Tagihan Pembayaran &amp; Verifikasi Payment Gateway
+                        Tagihan Pembayaran &amp; Pencairan Gaji Pekerja
                       </h2>
                       <p className="text-xs sm:text-sm">
-                        Total tagihan dihitung otomatis (Jumlah Pekerja &times; Upah Harian). Pilih metode pembayaran lalu verifikasi melalui HarianPay Payment Gateway.
+                        Bayar tagihan lowongan melalui HarianPay, lalu buka daftar pekerja per lowongan untuk menandai pekerjaan <strong>Selesai</strong> dan memproses transfer otomatis maks. H+2 (potongan service fee 10%).
                       </p>
                     </div>
                     <button
@@ -7619,7 +9207,7 @@ export default function App() {
                   </div>
 
                   {/* Summary Metrics */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-2">
                     <div
                       className="p-4 rounded-2xl border"
                       style={{
@@ -7628,7 +9216,7 @@ export default function App() {
                       }}
                     >
                       <div className="text-xs">Saldo Korporat Tersedia</div>
-                      <div className="text-xl font-bold font-mono-metric text-accent-primary mt-1">
+                      <div className="text-lg sm:text-xl font-bold font-mono-metric text-accent-primary mt-1">
                         {formatRupiah(hrdWalletBalance)}
                       </div>
                       <div className="text-[11px] text-[#526382] mt-1">
@@ -7643,12 +9231,12 @@ export default function App() {
                         borderColor: 'var(--border)'
                       }}
                     >
-                      <div className="text-xs">Total Dana Terverifikasi Lunas</div>
-                      <div className="text-xl font-bold font-mono-metric text-emerald-700 mt-1">
+                      <div className="text-xs">Dana Ditahan di Escrow</div>
+                      <div className="text-lg sm:text-xl font-bold font-mono-metric text-emerald-700 mt-1">
                         {formatRupiah(totalEscrowHeld)}
                       </div>
                       <div className="text-[11px] text-[#526382] mt-1">
-                        Dana pekerjaan aman terverifikasi Payment Gateway
+                        Aman terverifikasi Payment Gateway
                       </div>
                     </div>
 
@@ -7659,9 +9247,28 @@ export default function App() {
                         borderColor: 'var(--border)'
                       }}
                     >
-                      <div className="text-xs">Tagihan Menunggu / Gagal Bayar</div>
+                      <div className="text-xs">Gaji Diproses H+2 (Net 90%)</div>
+                      <div className="text-lg sm:text-xl font-bold font-mono-metric text-[#1D6FE8] mt-1">
+                        {formatRupiah(totalPaidOutNet)}
+                      </div>
+                      <div className="text-[11px] text-[#526382] mt-1">
+                        {totalPaidOutWorkers} pekerja selesai &bull; Fee 10%:{' '}
+                        <span className="font-mono-metric">
+                          {formatRupiah(totalServiceFeeCollected)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      className="p-4 rounded-2xl border"
+                      style={{
+                        backgroundColor: 'var(--bg-soft)',
+                        borderColor: 'var(--border)'
+                      }}
+                    >
+                      <div className="text-xs">Tagihan Belum Lunas / Gagal</div>
                       <div
-                        className="text-xl font-bold font-mono-metric mt-1"
+                        className="text-lg sm:text-xl font-bold font-mono-metric mt-1"
                         style={{
                           color: unpaidJobs.length > 0 ? '#B45309' : 'var(--text)'
                         }}
@@ -7673,113 +9280,352 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-
                 </div>
 
                 <div>
                   <div className="harian-surface-card p-6 sm:p-8">
-                  {/* Job Billing & Payment Verification List (US-17 & US-18) */}
-                  <div className="mb-3">
+                  {/* Job Billing, Payment Verification & Per-Worker H+2 Payout List (US-17, US-18, US-19) */}
+                  <div className="mb-4">
                     <h3 className="text-sm font-bold">
-                      Daftar Tagihan Pembayaran per Lowongan
+                      Daftar Tagihan &amp; Pencairan Gaji H+2 per Lowongan
                     </h3>
                     <p className="text-xs text-[#526382]">
-                      Klik Bayar pada tagihan yang belum lunas atau gagal untuk melanjutkan ke Payment Gateway.
+                      Untuk lowongan berstatus Lunas, klik <strong>Buka Daftar Pekerja</strong> untuk menandai pekerjaan selesai per pekerja dan memproses transfer otomatis H+2 (potongan service fee 10%).
                     </p>
                   </div>
-                  <div className="space-y-3.5">
+                  <div className="space-y-4">
                     {jobs.map((job) => {
                       const isClosedRefunded = job.status === 'CLOSED';
-                      const isPaid = job.escrowStage === 'HELD';
+                      const isAllPaidOut =
+                        job.escrowStage === 'PAID_H2' ||
+                        job.status === 'COMPLETED';
+                      const isPaid =
+                        job.escrowStage === 'HELD' || isAllPaidOut;
                       const isFailed = job.escrowStage === 'FAILED';
                       const totalBill = Number(job.quota || 0) * Number(job.rate || 0);
+                      const jobHiredWorkers = candidates.filter(
+                        (c) =>
+                          (c.jobId === job.id || c.roleTarget === job.title) &&
+                          ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending'].includes(
+                            c.status
+                          )
+                      );
+                      const completedWorkersCount = jobHiredWorkers.filter(
+                        (c) => c.status === 'Gaji Cair H+2'
+                      ).length;
+                      const failedWorkersCount = jobHiredWorkers.filter(
+                        (c) => c.status === 'Gagal/Pending'
+                      ).length;
+                      const grossPerWorker = Number(job.rate || 0);
+                      const feePerWorker = Math.round(grossPerWorker * 0.1);
+                      const netPerWorker = grossPerWorker - feePerWorker;
 
                       return (
                         <div
                           key={job.id}
-                          className="p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                          className="p-5 rounded-2xl border"
                           style={{
                             backgroundColor: 'var(--bg-soft)',
-                            borderColor: isFailed ? '#FCA5A5' : 'var(--border)'
+                            borderColor: isFailed
+                              ? '#FCA5A5'
+                              : isAllPaidOut
+                              ? '#86EFAC'
+                              : 'var(--border)'
                           }}
                         >
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold mb-1">
-                              <span
-                                className="px-2.5 py-0.5 rounded-full text-[11px]"
-                                style={{
-                                  backgroundColor: isClosedRefunded
-                                    ? '#E2E8F0'
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold mb-1">
+                                <span
+                                  className="px-2.5 py-0.5 rounded-full text-[11px]"
+                                  style={{
+                                    backgroundColor: isClosedRefunded
+                                      ? '#E2E8F0'
+                                      : isAllPaidOut || isPaid
+                                      ? 'rgba(220, 252, 231, 0.95)'
+                                      : isFailed
+                                      ? 'rgba(254, 226, 226, 0.95)'
+                                      : 'rgba(254, 243, 199, 0.95)',
+                                    color: isClosedRefunded
+                                      ? '#475569'
+                                      : isAllPaidOut || isPaid
+                                      ? '#15803D'
+                                      : isFailed
+                                      ? '#B91C1C'
+                                      : '#B45309'
+                                  }}
+                                >
+                                  {isClosedRefunded
+                                    ? 'Ditutup (Escrow Dikembalikan)'
+                                    : isAllPaidOut
+                                    ? 'Selesai • Seluruh Escrow Cair H+2'
                                     : isPaid
-                                    ? 'rgba(220, 252, 231, 0.95)'
+                                    ? 'Lunas • Dana Pekerjaan Aman di Escrow'
                                     : isFailed
-                                    ? 'rgba(254, 226, 226, 0.95)'
-                                    : 'rgba(254, 243, 199, 0.95)',
-                                  color: isClosedRefunded
-                                    ? '#475569'
-                                    : isPaid
-                                    ? '#15803D'
-                                    : isFailed
-                                    ? '#B91C1C'
-                                    : '#B45309'
-                                }}
-                              >
-                                {isClosedRefunded
-                                  ? 'Ditutup (Escrow Dikembalikan)'
-                                  : isPaid
-                                  ? 'Lunas • Dana Pekerjaan Aman'
-                                  : isFailed
-                                  ? 'Batal/Gagal (Expired)'
-                                  : 'Menunggu Pembayaran'}
-                              </span>
-                            </div>
-                            <h4 className="text-base font-semibold">
-                              {job.title}
-                            </h4>
-                            <div className="text-xs font-mono-metric mt-1 text-[#334463]">
-                              Kalkulasi Otomatis: {job.quota} Pekerja &times;{' '}
-                              {formatRupiah(job.rate)} ={' '}
-                              <strong className="text-accent-primary">
-                                {formatRupiah(totalBill)}
-                              </strong>
-                            </div>
-                            {isFailed && (
-                              <div className="text-[11px] font-semibold text-red-700 mt-1">
-                                Peringatan: Pembayaran sebelumnya gagal atau kedaluwarsa. Silakan ulangi proses pembayaran.
+                                    ? 'Batal/Gagal (Expired)'
+                                    : 'Menunggu Pembayaran'}
+                                </span>
+                                {isPaid && (
+                                  <span className="text-[11px] font-mono-metric text-[#526382]">
+                                    Sisa Escrow: {formatRupiah(job.escrowHeld || 0)}{' '}
+                                    &bull; Dicairkan:{' '}
+                                    {formatRupiah(job.escrowDisbursed || 0)}
+                                  </span>
+                                )}
                               </div>
-                            )}
+                              <h4 className="text-base font-semibold">
+                                {job.title}
+                              </h4>
+                              <div className="text-xs font-mono-metric mt-1 text-[#334463]">
+                                Kalkulasi Otomatis: {job.quota} Pekerja &times;{' '}
+                                {formatRupiah(job.rate)} ={' '}
+                                <strong className="text-accent-primary">
+                                  {formatRupiah(totalBill)}
+                                </strong>
+                              </div>
+                              {isFailed && (
+                                <div className="text-[11px] font-semibold text-red-700 mt-1">
+                                  Peringatan: Pembayaran sebelumnya gagal atau kedaluwarsa. Silakan ulangi proses pembayaran.
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="shrink-0">
+                              {isClosedRefunded ? (
+                                <span className="inline-block text-xs font-semibold px-4 py-2 rounded-full bg-slate-200 text-slate-700">
+                                  Ditutup (Refunded)
+                                </span>
+                              ) : isAllPaidOut ? (
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Selesai &bull; Gaji Cair H+2</span>
+                                </span>
+                              ) : isPaid ? (
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    Lunas &bull; {completedWorkersCount}/{jobHiredWorkers.length} Selesai
+                                  </span>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openPaymentGatewayModal(
+                                      'PAY_BILL',
+                                      totalBill,
+                                      null,
+                                      job
+                                    )
+                                  }
+                                  className="btn-pill-primary px-5 py-2.5 text-xs inline-flex items-center gap-1.5"
+                                >
+                                  <CreditCard className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isFailed ? 'Bayar Ulang' : 'Bayar Tagihan'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           </div>
 
-                          <div className="shrink-0">
-                            {isClosedRefunded ? (
-                              <span className="inline-block text-xs font-semibold px-4 py-2 rounded-full bg-slate-200 text-slate-700">
-                                Ditutup (Refunded)
-                              </span>
-                            ) : isPaid ? (
-                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Lunas &bull; Terverifikasi</span>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openPaymentGatewayModal(
-                                    'PAY_BILL',
-                                    totalBill,
-                                    null,
-                                    job
-                                  )
-                                }
-                                className="btn-pill-primary px-5 py-2.5 text-xs inline-flex items-center gap-1.5"
-                              >
-                                <CreditCard className="w-3.5 h-3.5" />
-                                <span>
-                                  {isFailed ? 'Bayar Ulang' : 'Bayar Tagihan'}
+                          {/* Per-Worker Expandable Disclosure for US-19 ("bisa dibuka, ada tandai selesai per pekerja") */}
+                          {isPaid && !isClosedRefunded && (
+                            <details className="harian-worker-disclosure mt-4 pt-3.5 border-t border-[#DCE8FD]">
+                              <summary className="px-3.5 py-2.5 rounded-xl bg-white/80 hover:bg-white border border-[#CBDDFC] text-xs font-semibold text-[#091326] transition">
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <ChevronDown
+                                    className="disclosure-chevron w-4 h-4 text-accent-primary"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    Buka Daftar Pekerja ({jobHiredWorkers.length}) &bull; Tandai Selesai &amp; Transfer H+2
+                                  </span>
                                 </span>
-                              </button>
-                            )}
-                          </div>
+                                <span className="inline-flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-metric bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    {completedWorkersCount} Cair H+2
+                                  </span>
+                                  {failedWorkersCount > 0 && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono-metric bg-red-50 text-red-700 border border-red-200">
+                                      {failedWorkersCount} Gagal/Pending
+                                    </span>
+                                  )}
+                                </span>
+                              </summary>
+
+                              <div className="pt-3 space-y-2.5">
+                                {jobHiredWorkers.length === 0 ? (
+                                  <div className="p-4 rounded-xl bg-white/75 border border-dashed border-[#CBDDFC] flex flex-wrap items-center justify-between gap-2 text-xs text-[#526382]">
+                                    <span>
+                                      Belum ada pekerja berstatus Diterima pada lowongan ini. Terima kandidat di tab Seleksi MFEP terlebih dahulu.
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setHrdSubTab('mfep')}
+                                      className="btn-pill-secondary px-3 py-1.5 text-[11px]"
+                                    >
+                                      Buka Seleksi MFEP &rarr;
+                                    </button>
+                                  </div>
+                                ) : (
+                                  jobHiredWorkers.map((worker) => {
+                                    const liveBank =
+                                      worker.workerId === workerProfile.id
+                                        ? workerProfile.bankAccount || ''
+                                        : worker.bankAccount || '';
+                                    const isBankValid =
+                                      isValidFormattedBankAccount(liveBank);
+                                    const isWorkerPaid =
+                                      worker.status === 'Gaji Cair H+2';
+                                    const isWorkerFailed =
+                                      worker.status === 'Gagal/Pending';
+
+                                    return (
+                                      <div
+                                        key={worker.id}
+                                        className="p-3.5 rounded-xl bg-white/90 border flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                                        style={{
+                                          borderColor: isWorkerFailed
+                                            ? '#FCA5A5'
+                                            : isWorkerPaid
+                                            ? '#86EFAC'
+                                            : '#DCE8FD'
+                                        }}
+                                      >
+                                        <div className="space-y-1 flex-1 min-w-0">
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-xs sm:text-sm font-bold text-[#091326]">
+                                              {worker.name}
+                                            </span>
+                                            <span
+                                              className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                                              style={{
+                                                backgroundColor: isWorkerPaid
+                                                  ? 'rgba(220, 252, 231, 0.95)'
+                                                  : isWorkerFailed
+                                                  ? 'rgba(254, 226, 226, 0.95)'
+                                                  : 'var(--primary-light)',
+                                                color: isWorkerPaid
+                                                  ? '#15803D'
+                                                  : isWorkerFailed
+                                                  ? '#B91C1C'
+                                                  : 'var(--primary)'
+                                              }}
+                                            >
+                                              {worker.status}
+                                            </span>
+                                          </div>
+
+                                          <div className="text-[11px] text-[#334463] font-mono-metric">
+                                            Upah: {formatRupiah(grossPerWorker)}{' '}
+                                            &bull; Service Fee 10%: -
+                                            {formatRupiah(feePerWorker)} &bull;{' '}
+                                            <strong className="text-emerald-700">
+                                              Transfer Bersih (90%):{' '}
+                                              {formatRupiah(netPerWorker)}
+                                            </strong>
+                                          </div>
+
+                                          <div className="text-[11px] flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[#526382] font-semibold">
+                                              Rekening Tujuan:
+                                            </span>
+                                            {isBankValid ? (
+                                              <span className="font-mono-metric font-semibold text-emerald-700">
+                                                {liveBank}
+                                              </span>
+                                            ) : (
+                                              <span className="font-semibold text-red-700 inline-flex items-center gap-1">
+                                                <AlertCircle className="w-3 h-3" />
+                                                <span>
+                                                  Rekening kosong / tidak valid (akan Gagal/Pending)
+                                                </span>
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          {isWorkerPaid && (
+                                            <div className="text-[11px] text-emerald-700 font-medium">
+                                              Diproses {worker.payoutReleasedAt || 'baru saja'} &bull; Estimasi cair maks. H+2 ({worker.payoutEstimatedDate || getHPlus2DateLabel()})
+                                            </div>
+                                          )}
+
+                                          {isWorkerFailed && (
+                                            <div className="text-[11px] text-red-700 font-medium leading-snug">
+                                              {worker.payoutFailureReason ||
+                                                'Transfer gagal/pending. Mohon perbarui rekening pekerja lalu ulangi transfer.'}
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                          {isWorkerPaid ? (
+                                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                              <CheckCircle2 className="w-3.5 h-3.5" />
+                                              <span>Selesai &bull; Cair Maks. H+2</span>
+                                            </span>
+                                          ) : (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  handleReleaseWorkerEscrowH2(
+                                                    worker.id,
+                                                    job,
+                                                    false
+                                                  )
+                                                }
+                                                className="btn-pill-primary px-3.5 py-2 text-[11px] inline-flex items-center gap-1"
+                                              >
+                                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                                <span>
+                                                  {isWorkerFailed
+                                                    ? 'Ulangi Transfer H+2'
+                                                    : 'Tandai Selesai & Transfer H+2'}
+                                                </span>
+                                              </button>
+                                              {isBankValid && !isWorkerFailed && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleReleaseWorkerEscrowH2(
+                                                      worker.id,
+                                                      job,
+                                                      true
+                                                    )
+                                                  }
+                                                  className="btn-pill-secondary px-2.5 py-2 text-[11px] text-amber-800"
+                                                  title="Uji skenario transfer ditolak bank (Gagal/Pending)"
+                                                >
+                                                  Uji Gagal
+                                                </button>
+                                              )}
+                                              {!isBankValid &&
+                                                worker.workerId !==
+                                                  workerProfile.id && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleOpenEditApplicant(
+                                                        worker
+                                                      )
+                                                    }
+                                                    className="btn-pill-secondary px-2.5 py-2 text-[11px]"
+                                                  >
+                                                    Isi Rekening
+                                                  </button>
+                                                )}
+                                            </>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            </details>
+                          )}
                         </div>
                       );
                     })}
@@ -7823,15 +9669,19 @@ export default function App() {
                               className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
                               style={{
                                 backgroundColor:
-                                  tx.type === 'PAYMENT_FAILED'
+                                  tx.type === 'PAYMENT_FAILED' ||
+                                  tx.type === 'PAYOUT_FAILED'
                                     ? 'rgba(254, 226, 226, 0.95)'
-                                    : tx.status === 'Lunas'
+                                    : tx.status === 'Lunas' ||
+                                      tx.type === 'PAYOUT_H2'
                                     ? 'rgba(220, 252, 231, 0.95)'
                                     : 'var(--primary-light)',
                                 color:
-                                  tx.type === 'PAYMENT_FAILED'
+                                  tx.type === 'PAYMENT_FAILED' ||
+                                  tx.type === 'PAYOUT_FAILED'
                                     ? '#B91C1C'
-                                    : tx.status === 'Lunas'
+                                    : tx.status === 'Lunas' ||
+                                      tx.type === 'PAYOUT_H2'
                                     ? '#15803D'
                                     : 'var(--primary)'
                               }}
@@ -7889,9 +9739,16 @@ export default function App() {
   };
 
   const receiptIsRefund = receiptPreviewTx?.type === 'ESCROW_REFUND';
-  const receiptIsFailed = receiptPreviewTx?.status === 'Batal/Gagal';
+  const receiptIsPayout = receiptPreviewTx?.type === 'PAYOUT_H2';
+  const receiptIsPayoutFailed = receiptPreviewTx?.type === 'PAYOUT_FAILED';
+  const receiptIsFailed =
+    receiptPreviewTx?.status === 'Batal/Gagal' || receiptIsPayoutFailed;
   const receiptHeading = receiptIsRefund
     ? 'Bukti Pengembalian Dana'
+    : receiptIsPayout
+    ? 'Bukti Transfer Gaji H+2'
+    : receiptIsPayoutFailed
+    ? 'Bukti Transfer Gaji Tertunda'
     : receiptIsFailed
     ? 'Bukti Transaksi'
     : 'Bukti Pembayaran';
@@ -7899,14 +9756,28 @@ export default function App() {
     receiptPreviewTx?.type === 'ESCROW_LOCK' &&
     receiptPreviewTx.status === 'Lunas'
       ? 'Lunas • Dana diamankan di escrow'
+      : receiptIsPayout
+      ? `Diproses Cair Maks. H+2${
+          receiptPreviewTx?.lineItem?.estimatedArrival
+            ? ` (${receiptPreviewTx.lineItem.estimatedArrival})`
+            : ''
+        }`
       : receiptPreviewTx?.status;
   const receiptStampLabel = receiptIsRefund
     ? 'Dikembalikan'
+    : receiptIsPayout
+    ? 'Cair H+2'
+    : receiptIsPayoutFailed
+    ? 'Gagal/Pending'
     : receiptIsFailed
     ? 'Gagal'
     : 'Lunas';
   const receiptAmountLabel = receiptIsRefund
     ? 'Jumlah dikembalikan'
+    : receiptIsPayout
+    ? 'Gaji bersih ditransfer (90%)'
+    : receiptIsPayoutFailed
+    ? 'Nilai transfer tertunda (90%)'
     : receiptIsFailed
     ? 'Nilai tagihan'
     : 'Jumlah dibayarkan';
@@ -7915,6 +9786,15 @@ export default function App() {
       ? 'Dana pekerjaan diamankan sementara di escrow HarianPay.'
       : receiptPreviewTx?.type === 'ESCROW_REFUND'
       ? 'Dana dikembalikan ke saldo korporat.'
+      : receiptIsPayout
+      ? `Potongan service fee platform 10% (${formatRupiah(
+          receiptPreviewTx?.lineItem?.serviceFee || 0
+        )}). Dana bersih 90% dikirim otomatis ke ${
+          receiptPreviewTx?.lineItem?.bankAccount || receiptPreviewTx?.method
+        }.`
+      : receiptIsPayoutFailed
+      ? receiptPreviewTx?.lineItem?.failureReason ||
+        'Transfer gagal diproses karena rekening tidak valid atau kendala transfer.'
       : receiptPreviewTx?.type === 'PAYMENT_FAILED'
       ? 'Transaksi tidak berhasil diproses.'
       : 'Transaksi diproses melalui HarianPay.';
@@ -7924,36 +9804,67 @@ export default function App() {
   const receiptItemUnitPrice =
     receiptPreviewTx?.lineItem?.unitPrice ?? receiptPreviewTx?.amount ?? 0;
   const receiptItemDetail = receiptPreviewTx?.lineItem
-    ? `${receiptItemQuantity} pekerja × ${formatRupiah(
-        receiptItemUnitPrice
-      )} per hari. ${receiptItemNote}`
+    ? receiptIsPayout || receiptIsPayoutFailed
+      ? `Upah harian kotor ${formatRupiah(
+          receiptPreviewTx.lineItem.grossAmount || receiptItemUnitPrice
+        )}. ${receiptItemNote}`
+      : `${receiptItemQuantity} pekerja × ${formatRupiah(
+          receiptItemUnitPrice
+        )} per hari. ${receiptItemNote}`
     : receiptItemNote;
   const receiptTotals = receiptPreviewTx
-    ? [
-        {
-          label: receiptIsRefund ? 'Jumlah transaksi' : 'Subtotal',
-          amount: receiptPreviewTx.amount
-        },
-        ...(receiptIsFailed
-          ? [
-              { label: 'Jumlah dibayar', amount: 0 },
-              {
-                label: 'Sisa tagihan',
-                amount: receiptPreviewTx.amount,
-                total: true
-              }
-            ]
-          : [
-              {
-                label: receiptIsRefund ? 'Total dikembalikan' : 'Total dibayar',
-                amount: receiptPreviewTx.amount,
-                total: true
-              }
-            ])
-      ]
+    ? receiptIsPayout || receiptIsPayoutFailed
+      ? [
+          {
+            label: 'Upah kotor harian (100%)',
+            amount:
+              receiptPreviewTx.lineItem?.grossAmount ?? receiptPreviewTx.amount
+          },
+          {
+            label: 'Potongan Service Fee Harian (10%)',
+            amount: -(receiptPreviewTx.lineItem?.serviceFee || 0),
+            isDeduction: true
+          },
+          {
+            label: receiptIsPayout
+              ? 'Total ditransfer ke pekerja (90%)'
+              : 'Nilai transfer tertunda (90%)',
+            amount:
+              receiptPreviewTx.lineItem?.netAmount ?? receiptPreviewTx.amount,
+            total: true
+          }
+        ]
+      : [
+          {
+            label: receiptIsRefund ? 'Jumlah transaksi' : 'Subtotal',
+            amount: receiptPreviewTx.amount
+          },
+          ...(receiptIsFailed
+            ? [
+                { label: 'Jumlah dibayar', amount: 0 },
+                {
+                  label: 'Sisa tagihan',
+                  amount: receiptPreviewTx.amount,
+                  total: true
+                }
+              ]
+            : [
+                {
+                  label: receiptIsRefund
+                    ? 'Total dikembalikan'
+                    : 'Total dibayar',
+                  amount: receiptPreviewTx.amount,
+                  total: true
+                }
+              ])
+        ]
     : [];
   const receiptFooterNote = receiptIsRefund
     ? 'Bukti ini mencatat pengembalian dana ke saldo korporat.'
+    : receiptIsPayout
+    ? 'Dana gaji bersih (90% setelah potongan service fee 10%) diproses otomatis ke rekening pekerja maksimal H+2 setelah pekerjaan ditandai Selesai.'
+    : receiptIsPayoutFailed
+    ? 'Transfer gaji berstatus Gagal/Pending. Mohon pastikan nomor rekening pekerja valid lalu ulangi pencairan dari panel Tagihan Pembayaran.'
     : receiptIsFailed
     ? 'Transaksi ini tidak berhasil diproses. Tidak ada pembayaran yang diterima.'
     : receiptPreviewTx?.type === 'ESCROW_LOCK'
@@ -9235,9 +11146,38 @@ export default function App() {
                   >
                     <option value="Pending">Pending</option>
                     <option value="Diterima">Diterima</option>
+                    <option value="Gaji Cair H+2">Gaji Cair H+2</option>
+                    <option value="Gagal/Pending">Gagal/Pending</option>
                     <option value="Ditolak">Ditolak</option>
                   </select>
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="candBankInput"
+                  className="block text-xs font-semibold mb-1"
+                  style={{ color: 'var(--text)' }}
+                >
+                  Rekening Pencairan Gaji (Format: Bank - 8-16 Digit (Nama))
+                </label>
+                <input
+                  id="candBankInput"
+                  type="text"
+                  aria-invalid="false"
+                  value={applicantCrudModal.data.bankAccount || ''}
+                  onChange={(e) =>
+                    setApplicantCrudModal({
+                      ...applicantCrudModal,
+                      data: {
+                        ...applicantCrudModal.data,
+                        bankAccount: e.target.value
+                      }
+                    })
+                  }
+                  placeholder="Contoh: BCA - 7410889210 (Raka Pratama Wijaya)"
+                  className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-mono-metric focus:outline-none"
+                />
               </div>
 
               {/* Nilai Kriteria MFEP */}
@@ -9836,8 +11776,35 @@ export default function App() {
                     {receiptStatusLabel}
                   </span>
                 </div>
+                {(receiptIsPayout || receiptIsPayoutFailed) && (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-[#526382]">Upah Kotor (100%)</span>
+                      <span className="font-mono-metric font-semibold">
+                        {formatRupiah(
+                          receiptPreviewTx.lineItem?.grossAmount ??
+                            receiptPreviewTx.amount
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#526382]">
+                        Potongan Service Fee (10%)
+                      </span>
+                      <span className="font-mono-metric font-semibold text-red-700">
+                        -{formatRupiah(receiptPreviewTx.lineItem?.serviceFee || 0)}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="pt-2 border-t border-dashed border-[#BFD6FA] flex justify-between text-sm font-bold">
-                  <span>Nominal</span>
+                  <span>
+                    {receiptIsPayout
+                      ? 'Bersih Ditransfer (90%)'
+                      : receiptIsPayoutFailed
+                      ? 'Tertunda (90%)'
+                      : 'Nominal'}
+                  </span>
                   <span className="font-mono-metric text-accent-primary">
                     {formatRupiah(receiptPreviewTx.amount)}
                   </span>
@@ -9958,7 +11925,14 @@ export default function App() {
                       </td>
                       <td>{receiptItemQuantity}</td>
                       <td>{formatRupiah(receiptItemUnitPrice)}</td>
-                      <td>{formatRupiah(receiptPreviewTx.amount)}</td>
+                      <td>
+                        {formatRupiah(
+                          receiptIsPayout || receiptIsPayoutFailed
+                            ? receiptPreviewTx.lineItem?.grossAmount ??
+                                receiptPreviewTx.amount
+                            : receiptPreviewTx.amount
+                        )}
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -9969,7 +11943,11 @@ export default function App() {
                       className={row.total ? 'receipt-total-final' : ''}
                     >
                       <dt>{row.label}</dt>
-                      <dd>{formatRupiah(row.amount)}</dd>
+                      <dd>
+                        {row.isDeduction
+                          ? `-${formatRupiah(Math.abs(row.amount))}`
+                          : formatRupiah(row.amount)}
+                      </dd>
                     </div>
                   ))}
                 </dl>
