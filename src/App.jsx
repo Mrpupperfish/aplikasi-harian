@@ -2070,9 +2070,9 @@ const DEFAULT_DEMO_WORKER_RATING = {
   reviewCount: 3
 };
 
-const getDemoWorkerRating = (workerId) => {
+const getDemoWorkerRating = (workerId, ratings = DEMO_WORKER_RATINGS) => {
   const rating =
-    DEMO_WORKER_RATINGS[workerId] || DEFAULT_DEMO_WORKER_RATING;
+    ratings[workerId] || DEFAULT_DEMO_WORKER_RATING;
   const average =
     WORKER_RATING_CRITERIA.reduce(
       (total, criterion) => total + rating[criterion.key],
@@ -2082,8 +2082,8 @@ const getDemoWorkerRating = (workerId) => {
   return { ...rating, average: Number(average.toFixed(1)) };
 };
 
-const WorkerIntegrityRating = ({ workerId }) => {
-  const rating = getDemoWorkerRating(workerId);
+const WorkerIntegrityRating = ({ workerId, ratings }) => {
+  const rating = getDemoWorkerRating(workerId, ratings);
   const tooltipId = useId();
 
   return (
@@ -2243,6 +2243,7 @@ const loadPersistedSprint3Db = () => {
         INITIAL_CANDIDATES,
         INITIAL_WORKER_PROFILE.id
       ),
+      workerRatings: DEMO_WORKER_RATINGS,
       hrdWalletBalance: 25000000,
       paymentTransactions: INITIAL_TRANSACTIONS,
       workerNotifications: [],
@@ -2299,6 +2300,12 @@ const loadPersistedSprint3Db = () => {
         ? parsed.applications.map((a) => ({ documents: [], ...a }))
         : INITIAL_APPLICATIONS,
       candidates,
+      workerRatings: {
+        ...DEMO_WORKER_RATINGS,
+        ...(parsed.workerRatings && typeof parsed.workerRatings === 'object'
+          ? parsed.workerRatings
+          : {})
+      },
       hrdWalletBalance:
         typeof parsed.hrdWalletBalance === 'number' ? parsed.hrdWalletBalance : 25000000,
       paymentTransactions: Array.isArray(parsed.paymentTransactions)
@@ -2319,6 +2326,7 @@ const loadPersistedSprint3Db = () => {
         INITIAL_CANDIDATES,
         INITIAL_WORKER_PROFILE.id
       ),
+      workerRatings: DEMO_WORKER_RATINGS,
       hrdWalletBalance: 25000000,
       paymentTransactions: INITIAL_TRANSACTIONS,
       workerNotifications: [],
@@ -2585,6 +2593,7 @@ export default function App() {
   const [jobs, setJobs] = useState(initialDb.jobs);
   const [applications, setApplications] = useState(initialDb.applications);
   const [candidates, setCandidates] = useState(initialDb.candidates);
+  const [workerRatings, setWorkerRatings] = useState(initialDb.workerRatings);
   const [selectedJobId, setSelectedJobId] = useState(
     initialDb.jobs[0]?.id || INITIAL_JOBS[0].id
   );
@@ -2716,6 +2725,7 @@ export default function App() {
         ...c,
         documents: compactDocs(c.documents)
       })),
+      workerRatings,
       hrdWalletBalance,
       paymentTransactions,
       workerNotifications,
@@ -2751,6 +2761,7 @@ export default function App() {
     jobs,
     applications,
     candidates,
+    workerRatings,
     hrdWalletBalance,
     paymentTransactions,
     workerNotifications,
@@ -3000,6 +3011,7 @@ export default function App() {
     setCandidates(
       normalizeWorkerCandidates(INITIAL_CANDIDATES, INITIAL_WORKER_PROFILE.id)
     );
+    setWorkerRatings({ ...DEMO_WORKER_RATINGS });
     setHrdWalletBalance(25000000);
     setPaymentTransactions(INITIAL_TRANSACTIONS);
     setWorkerNotifications([]);
@@ -4558,6 +4570,7 @@ export default function App() {
         avail: 88,
         dist: 85,
         doc: 90,
+        demoRating: { ...DEFAULT_DEMO_WORKER_RATING },
         status: 'Pending',
         notes: '',
         documents: []
@@ -4571,6 +4584,9 @@ export default function App() {
       mode: 'edit',
       data: {
         ...cand,
+        demoRating: {
+          ...(workerRatings[cand.workerId] || DEFAULT_DEMO_WORKER_RATING)
+        },
         documents: Array.isArray(cand.documents) ? [...cand.documents] : []
       }
     });
@@ -4630,12 +4646,30 @@ export default function App() {
       return;
     }
 
+    const ratingScores = {};
+    for (const criterion of WORKER_RATING_CRITERIA) {
+      const score = Number(d.demoRating?.[criterion.key]);
+      if (!Number.isFinite(score) || score < 1 || score > 5) {
+        setApplicantFormError(
+          `Nilai ${criterion.label.toLowerCase()} harus berada di antara 1 dan 5.`
+        );
+        return;
+      }
+      ratingScores[criterion.key] = Number(score.toFixed(1));
+    }
+
     const matchedJob = jobs.find(
       (j) => j.id === d.jobId || j.title === d.roleTarget
     );
+    const candidateData = { ...d };
+    delete candidateData.demoRating;
+    const candidateId =
+      applicantCrudModal.mode === 'create' ? 'cand-' + Date.now() : d.id;
+    const workerId = d.workerId || `worker-${candidateId}`;
     const cleanedCandidate = {
-      ...d,
-      id: applicantCrudModal.mode === 'create' ? 'cand-' + Date.now() : d.id,
+      ...candidateData,
+      id: candidateId,
+      workerId,
       jobId: matchedJob?.id || d.jobId || 'job-1',
       roleTarget: matchedJob?.title || d.roleTarget.trim(),
       name: d.name.trim(),
@@ -4719,6 +4753,14 @@ export default function App() {
         `Perubahan data pelamar "${cleanedCandidate.name}" berhasil disimpan di database.`
       );
     }
+
+    setWorkerRatings((prev) => ({
+      ...prev,
+      [workerId]: {
+        ...ratingScores,
+        reviewCount: prev[workerId]?.reviewCount ?? DEFAULT_DEMO_WORKER_RATING.reviewCount
+      }
+    }));
   };
 
   const handleConfirmDeleteApplicantNow = () => {
@@ -9423,7 +9465,10 @@ export default function App() {
                             <h4 className="text-base font-semibold">
                               {cand.name}
                             </h4>
-                            <WorkerIntegrityRating workerId={cand.workerId} />
+                            <WorkerIntegrityRating
+                              workerId={cand.workerId}
+                              ratings={workerRatings}
+                            />
                           </div>
 
                           <div className="text-xs text-[#334463]">
@@ -9586,7 +9631,10 @@ export default function App() {
                           <h4 className="text-base font-semibold">
                             {cand.name}
                           </h4>
-                          <WorkerIntegrityRating workerId={cand.workerId} />
+                          <WorkerIntegrityRating
+                            workerId={cand.workerId}
+                            ratings={workerRatings}
+                          />
                         </div>
                         <div className="text-xs text-[#526382]">
                           Posisi: {cand.roleTarget} &bull; Berkas:{' '}
@@ -11393,6 +11441,7 @@ export default function App() {
                   <div className="mt-2">
                     <WorkerIntegrityRating
                       workerId={applicantCrudModal.data.workerId}
+                      ratings={workerRatings}
                     />
                   </div>
                 )}
@@ -11668,6 +11717,65 @@ export default function App() {
                     />
                   </div>
                 ))}
+              </div>
+
+              <div
+                className="p-4 rounded-2xl border space-y-3"
+                style={{
+                  backgroundColor: 'var(--bg-soft)',
+                  borderColor: 'var(--border)'
+                }}
+              >
+                <div>
+                  <p
+                    className="text-xs font-bold"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    Rating Integritas Pekerja (Demo)
+                  </p>
+                  <p className="text-[10px] mt-1 text-[#526382]">
+                    Ubah empat kriteria dengan skala 1-5. Rata-rata rating
+                    dihitung otomatis setelah disimpan.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {WORKER_RATING_CRITERIA.map((criterion) => (
+                    <div key={criterion.key}>
+                      <label
+                        htmlFor={`workerRating_${criterion.key}`}
+                        className="block text-[11px] font-semibold mb-1"
+                        style={{ color: 'var(--text)' }}
+                      >
+                        {criterion.label} (1-5)
+                      </label>
+                      <input
+                        id={`workerRating_${criterion.key}`}
+                        type="number"
+                        min="1"
+                        max="5"
+                        step="0.1"
+                        required
+                        value={
+                          applicantCrudModal.data.demoRating?.[criterion.key] ??
+                          ''
+                        }
+                        onChange={(e) =>
+                          setApplicantCrudModal({
+                            ...applicantCrudModal,
+                            data: {
+                              ...applicantCrudModal.data,
+                              demoRating: {
+                                ...applicantCrudModal.data.demoRating,
+                                [criterion.key]: e.target.value
+                              }
+                            }
+                          })
+                        }
+                        className="frosted-input w-full px-3 py-2 rounded-xl text-xs font-mono-metric focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <div>

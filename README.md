@@ -26,7 +26,7 @@ Platform ini dirancang untuk menjawab masalah utama di lapangan, seperti informa
 ### Bagi Instansi / HRD & Manajemen
 * **Manajemen Lowongan:** Membuat, mempublikasikan, mengedit, menutup, atau menghapus lowongan harian beserta validasi tanggal, kuota, dan upah.
 * **Kelola Pelamar & Seleksi Otomatis MFEP:** Mengelola data dan berkas pelamar, menghitung skor kelayakan kandidat secara otomatis menggunakan metode *Multi-Factor Evaluation Process* (MFEP), serta memproses keputusan terima atau tolak kandidat.
-* **Rating Pekerja (Demo):** Melihat rating bintang 1–5 dan rincian penilaian ketepatan waktu, penyelesaian tugas, komunikasi, serta profesionalisme pada hover/fokus. Data rating saat ini adalah dummy yang dapat diubah di `DEMO_WORKER_RATINGS` pada `src/App.jsx`.
+* **Rating Pekerja (Demo):** Melihat rating bintang 1–5 dan rincian penilaian ketepatan waktu, penyelesaian tugas, komunikasi, serta profesionalisme pada hover/fokus. HRD dapat mengubah keempat nilai tersebut melalui form ubah/tambah pelamar; nilai dan rata-ratanya tersimpan di browser bersama data demo. Nilai awal dummy tersedia di `DEMO_WORKER_RATINGS` pada `src/App.jsx`.
 * **Tagihan Pembayaran & Verifikasi:** Menghitung total tagihan upah otomatis, melakukan pembayaran ke rekening bersama, dan memverifikasi status transaksi pembayaran.
 * **Ekspor Laporan Rekrutmen:** Mengunduh rekap hasil rekrutmen (pekerja diterima, jadwal, dan upah) dalam format PDF atau CSV.
 
