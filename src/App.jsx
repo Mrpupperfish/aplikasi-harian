@@ -16,6 +16,7 @@ import {
   X,
   Calendar,
   Wallet,
+  Star,
   ArrowRight,
   SlidersHorizontal,
   PlayCircle,
@@ -1979,6 +1980,185 @@ const INITIAL_CANDIDATES = [
     ]
   }
 ];
+
+const WORKER_RATING_CRITERIA = [
+  { key: 'punctuality', label: 'Ketepatan waktu' },
+  { key: 'completion', label: 'Penyelesaian tugas' },
+  { key: 'communication', label: 'Komunikasi' },
+  { key: 'professionalism', label: 'Profesionalisme' }
+];
+
+// Fictional values for the HRD demo; edit this map to change the displayed ratings.
+const DEMO_WORKER_RATINGS = {
+  'worker-demo-budi': {
+    punctuality: 4.8,
+    completion: 4.9,
+    communication: 4.6,
+    professionalism: 4.8,
+    reviewCount: 5
+  },
+  'worker-cand-2': {
+    punctuality: 4.5,
+    completion: 4.7,
+    communication: 4.6,
+    professionalism: 4.8,
+    reviewCount: 4
+  },
+  'worker-cand-5': {
+    punctuality: 4.3,
+    completion: 4.6,
+    communication: 4.2,
+    professionalism: 4.5,
+    reviewCount: 3
+  },
+  'worker-cand-6': {
+    punctuality: 4.9,
+    completion: 5,
+    communication: 4.8,
+    professionalism: 4.9,
+    reviewCount: 6
+  },
+  'worker-cand-3': {
+    punctuality: 4.2,
+    completion: 4.3,
+    communication: 4.5,
+    professionalism: 4.4,
+    reviewCount: 2
+  },
+  'worker-cand-7': {
+    punctuality: 4.8,
+    completion: 4.9,
+    communication: 4.9,
+    professionalism: 5,
+    reviewCount: 5
+  },
+  'worker-cand-8': {
+    punctuality: 4.6,
+    completion: 4.8,
+    communication: 4.9,
+    professionalism: 4.7,
+    reviewCount: 4
+  },
+  'worker-cand-9': {
+    punctuality: 4,
+    completion: 4.2,
+    communication: 4.1,
+    professionalism: 4.3,
+    reviewCount: 2
+  },
+  'worker-cand-4': {
+    punctuality: 4.4,
+    completion: 4.5,
+    communication: 4.3,
+    professionalism: 4.6,
+    reviewCount: 3
+  },
+  'worker-cand-10': {
+    punctuality: 4.1,
+    completion: 4,
+    communication: 4.4,
+    professionalism: 4.2,
+    reviewCount: 2
+  }
+};
+
+const DEFAULT_DEMO_WORKER_RATING = {
+  punctuality: 4.4,
+  completion: 4.5,
+  communication: 4.3,
+  professionalism: 4.6,
+  reviewCount: 3
+};
+
+const getDemoWorkerRating = (workerId) => {
+  const rating =
+    DEMO_WORKER_RATINGS[workerId] || DEFAULT_DEMO_WORKER_RATING;
+  const average =
+    WORKER_RATING_CRITERIA.reduce(
+      (total, criterion) => total + rating[criterion.key],
+      0
+    ) / WORKER_RATING_CRITERIA.length;
+
+  return { ...rating, average: Number(average.toFixed(1)) };
+};
+
+const WorkerIntegrityRating = ({ workerId }) => {
+  const rating = getDemoWorkerRating(workerId);
+  const tooltipId = useId();
+
+  return (
+    <div className="relative inline-flex group">
+      <span
+        tabIndex={0}
+        aria-describedby={tooltipId}
+        aria-label={`Rating demo pekerja ${rating.average} dari 5`}
+        className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 cursor-help focus:outline-none focus:ring-2 focus:ring-amber-400"
+      >
+        <span className="inline-flex items-center" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, index) => {
+            const fillPercentage = Math.max(
+              0,
+              Math.min(100, (rating.average - index) * 100)
+            );
+            return (
+              <span
+                key={index}
+                className="relative inline-flex w-3.5 h-3.5"
+              >
+                <Star className="absolute inset-0 w-3.5 h-3.5 text-amber-300" />
+                {fillPercentage > 0 && (
+                  <span
+                    className="absolute inset-y-0 left-0 overflow-hidden"
+                    style={{ width: `${fillPercentage}%` }}
+                  >
+                    <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                  </span>
+                )}
+              </span>
+            );
+          })}
+        </span>
+        <span className="text-[11px] font-bold text-amber-900">
+          {rating.average.toFixed(1)}
+        </span>
+        <span className="text-[9px] font-bold uppercase tracking-wide text-amber-700">
+          Demo
+        </span>
+      </span>
+
+      <div
+        id={tooltipId}
+        role="tooltip"
+        className="absolute left-0 top-full z-[70] mt-2 hidden w-64 rounded-xl border border-amber-200 bg-white p-3.5 shadow-xl group-hover:block group-focus-within:block"
+      >
+        <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-amber-100">
+          <strong className="text-xs text-[#091326]">
+            Rincian rating pekerja
+          </strong>
+          <span className="text-[10px] text-[#526382]">
+            {rating.reviewCount} ulasan demo
+          </span>
+        </div>
+        <div className="space-y-2">
+          {WORKER_RATING_CRITERIA.map((criterion) => (
+            <div
+              key={criterion.key}
+              className="flex items-center justify-between gap-3 text-[11px]"
+            >
+              <span>{criterion.label}</span>
+              <span className="font-semibold font-mono-metric text-amber-800">
+                {rating[criterion.key].toFixed(1)}/5
+              </span>
+            </div>
+          ))}
+        </div>
+        <p className="text-[10px] text-[#526382] mt-3">
+          Rata-rata empat kriteria. Data dummy untuk demonstrasi.
+        </p>
+      </div>
+    </div>
+  );
+};
 
 const INITIAL_TRANSACTIONS = [
   {
@@ -9239,9 +9419,12 @@ export default function App() {
                             </span>
                           </div>
 
-                          <h4 className="text-base font-semibold">
-                            {cand.name}
-                          </h4>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-base font-semibold">
+                              {cand.name}
+                            </h4>
+                            <WorkerIntegrityRating workerId={cand.workerId} />
+                          </div>
 
                           <div className="text-xs text-[#334463]">
                             Posisi: <strong>{cand.roleTarget}</strong> &bull;{' '}
@@ -9399,7 +9582,12 @@ export default function App() {
                             Status: {cand.status}
                           </span>
                         </div>
-                        <h4 className="text-base font-semibold">{cand.name}</h4>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-base font-semibold">
+                            {cand.name}
+                          </h4>
+                          <WorkerIntegrityRating workerId={cand.workerId} />
+                        </div>
                         <div className="text-xs text-[#526382]">
                           Posisi: {cand.roleTarget} &bull; Berkas:{' '}
                           {(cand.documents || []).length} Dokumen
@@ -11201,6 +11389,13 @@ export default function App() {
                     ? 'Tambah Data Pelamar Baru'
                     : 'Ubah Data Pelamar & Berkas Persyaratan'}
                 </h1>
+                {applicantCrudModal.mode === 'edit' && (
+                  <div className="mt-2">
+                    <WorkerIntegrityRating
+                      workerId={applicantCrudModal.data.workerId}
+                    />
+                  </div>
+                )}
                 <p className="text-xs">
                   Seluruh perubahan data kandidat dan berkas tersimpan konsisten di database.
                 </p>
