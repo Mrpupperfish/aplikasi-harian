@@ -1068,6 +1068,160 @@ const computeExperienceMfepScore = (experiences) => {
   return Math.min(100, 78 + list.length * 8 + (hasRichDesc ? 4 : 0));
 };
 
+const JOB_RECOMMENDATION_WEIGHTS = {
+  experience: 40,
+  location: 35,
+  applicationHistory: 25
+};
+
+const JOB_RECOMMENDATION_STOP_WORDS = new Set([
+  'and',
+  'atau',
+  'dan',
+  'dari',
+  'di',
+  'for',
+  'harian',
+  'in',
+  'ke',
+  'kerja',
+  'of',
+  'pada',
+  'shift',
+  'the',
+  'untuk',
+  'barat',
+  'jawa',
+  'pusat',
+  'selatan',
+  'timur',
+  'utara',
+  'with',
+  'yang'
+]);
+
+const getJobRecommendationTokens = (value) =>
+  new Set(
+    (String(value || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .match(/[a-z0-9]+/g) || []
+    ).filter(
+      (token) =>
+        token.length > 2 && !JOB_RECOMMENDATION_STOP_WORDS.has(token)
+    )
+  );
+
+const buildWorkerJobRecommendations = (jobs, applications, workerProfile) => {
+  const availableJobs = (Array.isArray(jobs) ? jobs : []).filter(
+    (job) => job.status !== 'CLOSED' && job.status !== 'COMPLETED'
+  );
+  const applicationList = Array.isArray(applications) ? applications : [];
+  const appliedJobIds = new Set(
+    applicationList
+      .filter((application) => application.status !== 'Dibatalkan')
+      .map((application) => application.jobId)
+  );
+  const eligibleJobs = availableJobs.filter(
+    (job) => !appliedJobIds.has(job.id)
+  );
+  const experiences = Array.isArray(workerProfile?.experiences)
+    ? workerProfile.experiences
+    : [];
+  const hasCompleteExperience = experiences.some(
+    (experience) =>
+      String(experience?.role || '').trim() &&
+      String(experience?.company || '').trim() &&
+      String(experience?.period || '').trim()
+  );
+  const hasLocation = Boolean(String(workerProfile?.city || '').trim());
+  const missingExperience = !hasCompleteExperience;
+  const missingLocation = !hasLocation;
+
+  if (missingExperience || missingLocation) {
+    return {
+      recommendations: [],
+      fallbackJobs: eligibleJobs,
+      fallbackReason: 'profile_incomplete',
+      missingExperience,
+      missingLocation
+    };
+  }
+
+  const experienceTokens = getJobRecommendationTokens(
+    experiences
+      .map(
+        (experience) =>
+          `${experience.role || ''} ${experience.description || ''}`
+      )
+      .join(' ')
+  );
+  const locationTokens = getJobRecommendationTokens(workerProfile.city);
+  const jobsById = new Map(
+    (Array.isArray(jobs) ? jobs : []).map((job) => [job.id, job])
+  );
+  const applicationCategories = new Set(
+    applicationList
+      .map(
+        (application) =>
+          jobsById.get(application.jobId)?.category || application.category
+      )
+      .filter(Boolean)
+  );
+
+  const recommendations = eligibleJobs
+    .map((job) => {
+      const jobTokens = getJobRecommendationTokens(
+        `${job.title || ''} ${job.category || ''}`
+      );
+      const jobLocationTokens = getJobRecommendationTokens(job.location);
+      const matchesExperience = [...jobTokens].some((token) =>
+        experienceTokens.has(token)
+      );
+      const matchesLocation = [...jobLocationTokens].some((token) =>
+        locationTokens.has(token)
+      );
+      const matchesApplicationHistory = applicationCategories.has(job.category);
+      const reasons = [];
+      let matchScore = 0;
+
+      if (matchesExperience) {
+        matchScore += JOB_RECOMMENDATION_WEIGHTS.experience;
+        reasons.push(
+          `Pengalaman +${JOB_RECOMMENDATION_WEIGHTS.experience}`
+        );
+      }
+      if (matchesLocation) {
+        matchScore += JOB_RECOMMENDATION_WEIGHTS.location;
+        reasons.push(`Lokasi +${JOB_RECOMMENDATION_WEIGHTS.location}`);
+      }
+      if (matchesApplicationHistory) {
+        matchScore += JOB_RECOMMENDATION_WEIGHTS.applicationHistory;
+        reasons.push(
+          `Riwayat lamaran +${JOB_RECOMMENDATION_WEIGHTS.applicationHistory}`
+        );
+      }
+
+      return { ...job, matchScore, reasons };
+    })
+    .filter((job) => job.matchScore > 0)
+    .sort(
+      (a, b) =>
+        b.matchScore - a.matchScore ||
+        String(a.workDate || '').localeCompare(String(b.workDate || '')) ||
+        Number(b.rate || 0) - Number(a.rate || 0)
+    );
+
+  return {
+    recommendations,
+    fallbackJobs: eligibleJobs,
+    fallbackReason: recommendations.length === 0 ? 'no_match' : null,
+    missingExperience,
+    missingLocation
+  };
+};
+
 const getHPlus2DateLabel = () => {
   const dt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
   return dt.toLocaleDateString('id-ID', {
@@ -2757,6 +2911,11 @@ export default function App() {
     filterMinRate
   ]);
 
+  const workerJobRecommendations = useMemo(
+    () => buildWorkerJobRecommendations(jobs, applications, workerProfile),
+    [jobs, applications, workerProfile]
+  );
+
   // Filtered Jobs for HRD Management Table (US-08)
   const hrdFilteredJobs = useMemo(() => {
     if (hrdJobStatusFilter === 'ALL') return jobs;
@@ -3268,6 +3427,7 @@ export default function App() {
         jobId: job.id,
         jobTitle: job.title,
         company: job.company,
+        category: job.category,
         rate: job.rate,
         status: 'Pending',
         appliedAt: appliedTime,
@@ -7437,6 +7597,124 @@ export default function App() {
 
           {workerSubTab === 'explore' ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <section className="lg:col-span-12 harian-surface-card p-5 sm:p-6">
+                <div className="flex items-start gap-3 mb-4">
+                  <Sparkles className="w-5 h-5 mt-0.5 text-accent-primary shrink-0" />
+                  <div>
+                    <h3 className="text-base font-semibold">
+                      Rekomendasi untuk Anda
+                    </h3>
+                    <p className="text-xs mt-1">
+                      Diurutkan berdasarkan pengalaman (
+                      {JOB_RECOMMENDATION_WEIGHTS.experience}%), lokasi (
+                      {JOB_RECOMMENDATION_WEIGHTS.location}%), dan riwayat
+                      lamaran ({JOB_RECOMMENDATION_WEIGHTS.applicationHistory}%).
+                    </p>
+                  </div>
+                </div>
+
+                {workerJobRecommendations.fallbackReason && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="mb-4 p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <span>
+                      {workerJobRecommendations.fallbackReason ===
+                      'profile_incomplete'
+                        ? 'Profil pengalaman atau domisili belum lengkap. Berikut lowongan umum yang tersedia.'
+                        : workerJobRecommendations.fallbackReason === 'no_match'
+                        ? 'Belum ada lowongan yang cocok. Berikut lowongan umum yang tersedia.'
+                        : 'Belum ada rekomendasi yang tersedia saat ini.'}
+                    </span>
+                    {workerJobRecommendations.fallbackReason ===
+                      'profile_incomplete' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openProfileEditor(
+                            workerJobRecommendations.missingExperience ? 2 : 1
+                          )
+                        }
+                        className="font-semibold text-accent-primary hover:underline"
+                      >
+                        Lengkapi profil
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(workerJobRecommendations.fallbackReason
+                  ? workerJobRecommendations.fallbackJobs
+                  : workerJobRecommendations.recommendations
+                ).length === 0 ? (
+                  <p className="text-xs text-[#526382]">
+                    Tidak ada lowongan aktif yang belum pernah Anda lamar.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {(workerJobRecommendations.fallbackReason
+                      ? workerJobRecommendations.fallbackJobs
+                      : workerJobRecommendations.recommendations
+                    ).map((job) => {
+                      const isRecommended =
+                        workerJobRecommendations.fallbackReason === null;
+                      const isSelected = job.id === jobDetailModalId;
+
+                      return (
+                        <button
+                          key={job.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedJobId(job.id);
+                            setApplyUploadError('');
+                            setJobDetailModalId(job.id);
+                          }}
+                          className="harian-surface-card p-4 text-left border hover:border-[#1D6FE8] transition"
+                          style={{
+                            borderColor: isSelected
+                              ? 'var(--primary)'
+                              : 'var(--border)',
+                            borderWidth: isSelected ? '2px' : '1.5px'
+                          }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span
+                              className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                              style={{
+                                backgroundColor: 'var(--primary-light)',
+                                color: 'var(--primary)'
+                              }}
+                            >
+                              {job.category}
+                            </span>
+                            {isRecommended && (
+                              <span className="text-[10px] font-bold text-accent-primary whitespace-nowrap">
+                                Cocok {job.matchScore}%
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-sm font-semibold mt-2">
+                            {job.title}
+                          </h4>
+                          <p className="text-[11px] mt-0.5">
+                            {job.company} &bull; {job.location}
+                          </p>
+                          {isRecommended && (
+                            <p className="text-[10px] text-[#526382] mt-2">
+                              {job.reasons.join(' · ')}
+                            </p>
+                          )}
+                          <div className="text-xs font-bold font-mono-metric text-accent-primary mt-3">
+                            {formatRupiah(job.rate)}/hari
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
               {/* Left Sidebar Filter (UC-05) */}
               <aside className="lg:col-span-3 harian-surface-card p-5 sm:p-6 self-start">
                 <search className="space-y-4 block">
