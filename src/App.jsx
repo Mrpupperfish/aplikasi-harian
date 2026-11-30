@@ -2160,6 +2160,36 @@ const WorkerIntegrityRating = ({ workerId, ratings }) => {
   );
 };
 
+// US-23: 1-5 star picker used by HRD to rate a worker after the job is done.
+const StarRatingInput = ({ label, value, onChange }) => (
+  <div className="flex items-center justify-between gap-3">
+    <span className="text-xs sm:text-sm font-semibold text-[#091326]">
+      {label}
+    </span>
+    <div role="radiogroup" aria-label={label} className="inline-flex gap-0.5">
+      {[1, 2, 3, 4, 5].map((star) => (
+        <button
+          key={star}
+          type="button"
+          role="radio"
+          aria-checked={value === star}
+          aria-label={`${star} dari 5`}
+          onClick={() => onChange(star)}
+          className="p-0.5 rounded focus:outline-none focus:ring-2 focus:ring-amber-400"
+        >
+          <Star
+            className={`w-6 h-6 ${
+              star <= value
+                ? 'text-amber-500 fill-amber-400'
+                : 'text-amber-200'
+            }`}
+          />
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
 const INITIAL_TRANSACTIONS = [
   {
     id: 'tx-1',
@@ -2635,6 +2665,8 @@ export default function App() {
   const [applicantFormError, setApplicantFormError] = useState('');
   const [confirmDeleteApplicant, setConfirmDeleteApplicant] = useState(null);
   const [previewDocModal, setPreviewDocModal] = useState(null);
+  // US-23: HRD rates a worker after their job is marked Selesai
+  const [rateWorkerModal, setRateWorkerModal] = useState(null);
 
   // US-17 & US-18: Payment Processor (HarianPay Gateway) States
   const [paymentModal, setPaymentModal] = useState(null);
@@ -2693,6 +2725,7 @@ export default function App() {
   const confirmJobDialogTitleId = useId();
   const applicantCrudDialogTitleId = useId();
   const deleteApplicantDialogTitleId = useId();
+  const rateWorkerDialogTitleId = useId();
   const previewDocDialogTitleId = useId();
   const paymentDialogTitleId = useId();
   const receiptDialogTitleId = useId();
@@ -4761,6 +4794,104 @@ export default function App() {
         reviewCount: prev[workerId]?.reviewCount ?? DEFAULT_DEMO_WORKER_RATING.reviewCount
       }
     }));
+  };
+
+  // US-23: Submit HRD rating for a finished worker; folds into the worker's running average.
+  const handleSubmitWorkerRating = (e) => {
+    e.preventDefault();
+    if (!rateWorkerModal) return;
+    const { candidate, job, scores, comment } = rateWorkerModal;
+
+    const liveCand = candidates.find((c) => c.id === candidate.id);
+    if (!liveCand || liveCand.status !== 'Gaji Cair H+2') {
+      setRateWorkerModal((prev) => ({
+        ...prev,
+        error: 'Rating hanya dapat diberikan setelah pekerjaan ditandai Selesai.'
+      }));
+      return;
+    }
+    if (liveCand.hrdRating) {
+      setRateWorkerModal((prev) => ({
+        ...prev,
+        error: `${liveCand.name} sudah diberi rating untuk pekerjaan ini.`
+      }));
+      return;
+    }
+    const missing = WORKER_RATING_CRITERIA.filter(
+      (criterion) => !(scores[criterion.key] >= 1 && scores[criterion.key] <= 5)
+    );
+    if (missing.length > 0) {
+      setRateWorkerModal((prev) => ({
+        ...prev,
+        error: `Beri bintang untuk semua kriteria: ${missing
+          .map((m) => m.label)
+          .join(', ')}.`
+      }));
+      return;
+    }
+
+    const average = Number(
+      (
+        WORKER_RATING_CRITERIA.reduce((t, c) => t + scores[c.key], 0) /
+        WORKER_RATING_CRITERIA.length
+      ).toFixed(1)
+    );
+    const ratedAt = nowTimeLabel();
+    const hrdRating = {
+      scores: { ...scores },
+      average,
+      comment: comment.trim(),
+      ratedAt,
+      jobId: job.id,
+      company: job.company
+    };
+
+    const workerId = liveCand.workerId;
+    setWorkerRatings((prev) => {
+      const current = prev[workerId] || DEFAULT_DEMO_WORKER_RATING;
+      const count = Number(current.reviewCount || 0);
+      const next = { reviewCount: count + 1 };
+      WORKER_RATING_CRITERIA.forEach((criterion) => {
+        const old = Number(current[criterion.key] || 0);
+        next[criterion.key] = Number(
+          ((old * count + scores[criterion.key]) / (count + 1)).toFixed(2)
+        );
+      });
+      return { ...prev, [workerId]: next };
+    });
+
+    setCandidates((prev) =>
+      prev.map((c) => (c.id === liveCand.id ? { ...c, hrdRating } : c))
+    );
+    setApplications((prev) =>
+      prev.map((a) =>
+        isApplicationLinkedToCandidate(a, liveCand) ? { ...a, hrdRating } : a
+      )
+    );
+
+    setWorkerNotifications((prev) => [
+      {
+        id: `notif-rating-${Date.now()}-${liveCand.id}`,
+        type: 'WORKER_RATED',
+        title: `Anda Menerima Rating ${average.toFixed(1)}/5`,
+        workerId,
+        workerName: liveCand.name,
+        jobId: job.id,
+        jobTitle: job.title,
+        createdAt: ratedAt,
+        message: `${job.company} memberi rating ${average.toFixed(
+          1
+        )}/5 untuk pekerjaan "${job.title}".${
+          hrdRating.comment ? ` Ulasan: "${hrdRating.comment}"` : ''
+        }`
+      },
+      ...prev
+    ]);
+
+    setRateWorkerModal(null);
+    triggerToast(
+      `Rating ${average.toFixed(1)}/5 untuk ${liveCand.name} tersimpan dan dihitung ke rating pekerja.`
+    );
   };
 
   const handleConfirmDeleteApplicantNow = () => {
@@ -10054,10 +10185,44 @@ export default function App() {
 
                                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                                           {isWorkerPaid ? (
-                                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                              <CheckCircle2 className="w-3.5 h-3.5" />
-                                              <span>Selesai &bull; Cair Maks. H+2</span>
-                                            </span>
+                                            <>
+                                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                                <span>Selesai &bull; Cair Maks. H+2</span>
+                                              </span>
+                                              {worker.hrdRating ? (
+                                                <span
+                                                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-3 py-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
+                                                  title={
+                                                    worker.hrdRating.comment
+                                                      ? `Ulasan: ${worker.hrdRating.comment}`
+                                                      : undefined
+                                                  }
+                                                >
+                                                  <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                                                  <span>
+                                                    Dinilai {worker.hrdRating.average.toFixed(1)}/5
+                                                  </span>
+                                                </span>
+                                              ) : (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setRateWorkerModal({
+                                                      candidate: worker,
+                                                      job,
+                                                      scores: {},
+                                                      comment: '',
+                                                      error: ''
+                                                    })
+                                                  }
+                                                  className="btn-pill-primary px-3.5 py-2 text-[11px] inline-flex items-center gap-1"
+                                                >
+                                                  <Star className="w-3.5 h-3.5" />
+                                                  <span>Beri Rating</span>
+                                                </button>
+                                              )}
+                                            </>
                                           ) : (
                                             <>
                                               <button
@@ -11943,6 +12108,116 @@ export default function App() {
               </button>
             </div>
           </div>
+        )}
+      </NativeModalDialog>
+
+      {/* NATIVE MODAL (US-23): HRD MEMBERI RATING PEKERJA SETELAH SELESAI */}
+      <NativeModalDialog
+        open={Boolean(rateWorkerModal)}
+        onClose={() => setRateWorkerModal(null)}
+        labelledBy={rateWorkerDialogTitleId}
+        maxWidthClass="max-w-md"
+      >
+        {rateWorkerModal && (
+          <form onSubmit={handleSubmitWorkerRating}>
+            <div className="flex items-start justify-between pb-4 mb-4 border-b border-[#DCE8FD]">
+              <div>
+                <h1
+                  id={rateWorkerDialogTitleId}
+                  className="heading-tight text-lg"
+                >
+                  Beri Rating Pekerja
+                </h1>
+                <p className="text-xs mt-1">
+                  <strong>{rateWorkerModal.candidate.name}</strong> &bull;{' '}
+                  {rateWorkerModal.job.title}
+                </p>
+                <div className="mt-2 flex items-center gap-2 text-[11px] text-[#526382]">
+                  <span>Rating saat ini:</span>
+                  <WorkerIntegrityRating
+                    workerId={rateWorkerModal.candidate.workerId}
+                    ratings={workerRatings}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRateWorkerModal(null)}
+                className="p-2 rounded-full hover:bg-white/80"
+                aria-label="Tutup form rating"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {WORKER_RATING_CRITERIA.map((criterion) => (
+                <StarRatingInput
+                  key={criterion.key}
+                  label={criterion.label}
+                  value={rateWorkerModal.scores[criterion.key] || 0}
+                  onChange={(star) =>
+                    setRateWorkerModal((prev) => ({
+                      ...prev,
+                      error: '',
+                      scores: { ...prev.scores, [criterion.key]: star }
+                    }))
+                  }
+                />
+              ))}
+            </div>
+
+            <label
+              htmlFor="rateWorkerComment"
+              className="block text-xs font-semibold text-[#091326] mt-4 mb-1"
+            >
+              Ulasan (opsional)
+            </label>
+            <textarea
+              id="rateWorkerComment"
+              rows={3}
+              maxLength={300}
+              value={rateWorkerModal.comment}
+              onChange={(e) =>
+                setRateWorkerModal((prev) => ({
+                  ...prev,
+                  comment: e.target.value
+                }))
+              }
+              placeholder="Contoh: Datang tepat waktu dan bekerja rapi."
+              className="w-full rounded-xl border border-[#DCE8FD] bg-white px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+            />
+
+            {rateWorkerModal.error && (
+              <p
+                role="alert"
+                className="mt-3 text-xs font-semibold text-red-700 flex items-center gap-1"
+              >
+                <AlertCircle className="w-3.5 h-3.5" />
+                {rateWorkerModal.error}
+              </p>
+            )}
+
+            <p className="mt-3 text-[11px] text-[#526382]">
+              Rating ini dihitung ke rata-rata rating pekerja dan hanya dapat diberikan sekali per pekerjaan.
+            </p>
+
+            <div className="flex justify-end gap-2.5 mt-5">
+              <button
+                type="button"
+                onClick={() => setRateWorkerModal(null)}
+                className="btn-pill-secondary px-4 py-2 text-xs sm:text-sm"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="btn-pill-primary px-5 py-2 text-xs sm:text-sm"
+              >
+                Simpan Rating
+              </button>
+            </div>
+          </form>
         )}
       </NativeModalDialog>
 
