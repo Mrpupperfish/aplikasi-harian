@@ -7700,6 +7700,22 @@ export default function App() {
                           <p className="text-[11px] mt-0.5">
                             {job.company} &bull; {job.location}
                           </p>
+                          <div className="text-[10px] text-[#526382] mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="inline-flex items-center gap-1">
+                              <Calendar
+                                className="w-3 h-3"
+                                aria-hidden="true"
+                              />
+                              {formatWorkDateLabel(job.workDate)}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Clock
+                                className="w-3 h-3"
+                                aria-hidden="true"
+                              />
+                              {job.workTime || 'Waktu belum ditentukan'}
+                            </span>
+                          </div>
                           {isRecommended && (
                             <p className="text-[10px] text-[#526382] mt-2">
                               {job.reasons.join(' · ')}
