@@ -9676,6 +9676,41 @@ export default function App() {
                               </span>
                             </button>
                           )}
+                          {/* US-23: rate worker after job is marked Selesai */}
+                          {cand.status === 'Gaji Cair H+2' &&
+                            candJob &&
+                            (cand.hrdRating ? (
+                              <span
+                                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-2 rounded-full bg-amber-50 text-amber-800 border border-amber-200"
+                                title={
+                                  cand.hrdRating.comment
+                                    ? `Ulasan: ${cand.hrdRating.comment}`
+                                    : undefined
+                                }
+                              >
+                                <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                                <span>
+                                  Dinilai {cand.hrdRating.average.toFixed(1)}/5
+                                </span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRateWorkerModal({
+                                    candidate: cand,
+                                    job: candJob,
+                                    scores: {},
+                                    comment: '',
+                                    error: ''
+                                  })
+                                }
+                                className="btn-pill-primary px-3.5 py-2 text-xs inline-flex items-center gap-1"
+                              >
+                                <Star className="w-3.5 h-3.5" />
+                                <span>Beri Rating</span>
+                              </button>
+                            ))}
                           <button
                             type="button"
                             onClick={() => handleOpenEditApplicant(cand)}
