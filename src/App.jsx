@@ -2461,6 +2461,102 @@ const WorkerIntegrityRating = ({ workerId, ratings }) => {
   );
 };
 
+const DEMO_COMPANY_INTEGRITY_RATINGS = {
+  'hrd-demo-karyamaju': { average: 4.8, reviewCount: 124 },
+  'hrd-demo-fastlogistics': { average: 4.6, reviewCount: 86 },
+  'hrd-demo-hotelmulia': { average: 4.9, reviewCount: 73 },
+  'hrd-demo-restoranfgh': { average: 4.5, reviewCount: 51 }
+};
+
+const getCompanyIntegrityClassification = (average) => {
+  if (average >= 4.5) return 'Sangat Terpercaya';
+  if (average >= 4) return 'Terpercaya';
+  if (average >= 3) return 'Cukup';
+  return 'Perlu Perhatian';
+};
+
+const CompanyIntegrityProfile = ({ company, ownerId, profile }) => {
+  const rating = DEMO_COMPANY_INTEGRITY_RATINGS[ownerId];
+
+  return (
+    <section
+      aria-label={`Profil mitra ${company}`}
+      className="p-4 rounded-2xl border mb-4"
+      style={{
+        backgroundColor: 'var(--bg-soft)',
+        borderColor: 'var(--border)'
+      }}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-[#526382]">
+            Profil Perusahaan Mitra
+          </span>
+          <h4 className="text-sm font-bold" style={{ color: 'var(--text)' }}>
+            {company}
+          </h4>
+          {(profile?.industry || profile?.location) && (
+            <p className="text-[11px] mt-0.5">
+              {[profile.industry, profile.location].filter(Boolean).join(' • ')}
+            </p>
+          )}
+        </div>
+        <div className="sm:text-right">
+          <div className="text-[11px] font-semibold text-[#334463]">
+            Rating Integritas Perusahaan
+          </div>
+          {rating ? (
+            <div className="flex flex-wrap sm:justify-end items-center gap-1.5 mt-1">
+              <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                {Array.from({ length: 5 }, (_, index) => {
+                  const fillPercentage = Math.max(
+                    0,
+                    Math.min(100, (rating.average - index) * 100)
+                  );
+                  return (
+                    <span
+                      key={index}
+                      className="relative inline-flex w-3.5 h-3.5"
+                    >
+                      <Star className="absolute inset-0 w-3.5 h-3.5 text-amber-200" />
+                      {fillPercentage > 0 && (
+                        <span
+                          className="absolute inset-y-0 left-0 overflow-hidden"
+                          style={{ width: `${fillPercentage}%` }}
+                        >
+                          <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </span>
+              <strong className="text-xs font-mono-metric text-amber-900">
+                {rating.average.toFixed(1)}/5
+              </strong>
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                {getCompanyIntegrityClassification(rating.average)}
+              </span>
+              <span className="text-[10px] text-[#526382]">
+                {rating.reviewCount} ulasan demo
+              </span>
+            </div>
+          ) : (
+            <p className="text-[11px] mt-1 text-[#526382]">
+              Belum ada rating integritas untuk perusahaan ini.
+            </p>
+          )}
+        </div>
+      </div>
+      {rating && (
+        <p className="text-[10px] text-[#526382] mt-2">
+          Rating dan jumlah ulasan merupakan data demo, bukan hasil ulasan aktual.
+        </p>
+      )}
+    </section>
+  );
+};
+
 // US-23: 1-5 star picker used by HRD to rate a worker after the job is done.
 const StarRatingInput = ({ label, value, onChange }) => (
   <div className="flex items-center justify-between gap-3">
@@ -9316,6 +9412,12 @@ export default function App() {
                           <X className="w-4 h-4" />
                         </button>
                       </div>
+
+                      <CompanyIntegrityProfile
+                        company={modalJob.company}
+                        ownerId={modalJob.ownerId}
+                        profile={accountData[modalJob.ownerId]?.profile}
+                      />
 
                       <div
                         className="p-3.5 rounded-2xl border mb-4 flex items-center justify-between"
