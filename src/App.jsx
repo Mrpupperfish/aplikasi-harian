@@ -1071,21 +1071,21 @@ const DEMO_COMPANY_ACCOUNTS = [
   {
     accountId: 'hrd-demo-fastlogistics',
     companyName: 'FastLogistics ID',
-    industry: 'Logistik & Pergudangan',
+    industry: 'Logistik & Gudang',
     picContact: 'Andi Pratama (+62 811-1000-2001)',
     location: 'Bekasi'
   },
   {
     accountId: 'hrd-demo-hotelmulia',
     companyName: 'Hotel Mulia Senayan',
-    industry: 'Perhotelan',
+    industry: 'Perhotelan (Hotel)',
     picContact: 'Sari Dewi (+62 811-1000-2002)',
     location: 'Jakarta Pusat'
   },
   {
     accountId: 'hrd-demo-restoranfgh',
     companyName: 'Restoran FGH Sudirman',
-    industry: 'Food & Beverage',
+    industry: 'Restoran & F&B',
     picContact: 'Yoga Saputra (+62 811-1000-2003)',
     location: 'Jakarta Selatan'
   }
@@ -1120,6 +1120,40 @@ const loadPersistedAccounts = () => {
   );
   return [...missingDemo, ...stored];
 };
+
+// Single source of job categories, shared by worker filters/preferences,
+// HRD job forms and the HRD "Bidang Industri" field so both sides match.
+const JOB_CATEGORIES = [
+  { value: 'Logistics & Warehouse', label: 'Logistik & Gudang' },
+  { value: 'Event Staff', label: 'Event & Pameran' },
+  { value: 'Hospitality', label: 'Perhotelan (Hotel)' },
+  { value: 'Food & Beverage', label: 'Restoran & F&B' }
+];
+const getJobCategoryLabel = (value) =>
+  JOB_CATEGORIES.find((c) => c.value === value)?.label || value || '-';
+const HRD_INDUSTRY_OPTIONS = JOB_CATEGORIES.map((c) => c.label);
+// Older saves stored free-text industries; map the known ones onto the list.
+const LEGACY_INDUSTRY_MAP = {
+  'Event & Logistik Terpadu': 'Event & Pameran',
+  'Logistik & Pergudangan': 'Logistik & Gudang',
+  Perhotelan: 'Perhotelan (Hotel)',
+  'Food & Beverage': 'Restoran & F&B'
+};
+const normalizeIndustry = (industry) =>
+  LEGACY_INDUSTRY_MAP[industry] || industry || '';
+const renderIndustryOptions = (current) => (
+  <>
+    <option value="">Pilih bidang industri</option>
+    {HRD_INDUSTRY_OPTIONS.map((label) => (
+      <option key={label} value={label}>
+        {label}
+      </option>
+    ))}
+    {current && !HRD_INDUSTRY_OPTIONS.includes(current) && (
+      <option value={current}>{current}</option>
+    )}
+  </>
+);
 
 const BANK_PROVIDER_OPTIONS = [
   'BCA',
@@ -1609,7 +1643,7 @@ const INITIAL_WORKER_PROFILE = {
 
 const INITIAL_HRD_PROFILE = {
   companyName: 'PT Karya Maju',
-  industry: 'Event & Logistik Terpadu',
+  industry: 'Event & Pameran',
   picContact: 'Rina Wijaya (+62 811-2233-4455)',
   location: 'Jakarta & Tangerang',
   description:
@@ -1734,7 +1768,7 @@ const INITIAL_JOBS = [
     workDate: '2026-12-01',
     workTime: '10:00 - 18:00',
     scheduleType: 'Morning Shift',
-    category: 'Hospitality',
+    category: 'Food & Beverage',
     quota: 8,
     applicantsCount: 5,
     escrowHeld: 0,
@@ -2554,7 +2588,21 @@ const loadPersistedSprint3Db = () => {
   const ownerByCompany = new Map(
     DEMO_COMPANY_ACCOUNTS.map((c) => [c.companyName, c.accountId])
   );
-  const jobs = db.jobs.map((j) =>
+  // Kitchen Helper (Restoran FGH) moved from Hospitality to the new F&B category.
+  const migratedJobs = db.jobs.map((j) =>
+    j.id === 'job-4' && j.category === 'Hospitality'
+      ? { ...j, category: 'Food & Beverage' }
+      : j
+  );
+  Object.values(accountData).forEach((entry) => {
+    if (entry?.profile && 'industry' in entry.profile) {
+      entry.profile = {
+        ...entry.profile,
+        industry: normalizeIndustry(entry.profile.industry)
+      };
+    }
+  });
+  const jobs = migratedJobs.map((j) =>
     'ownerId' in j
       ? j
       : {
@@ -3788,7 +3836,7 @@ export default function App() {
         });
         triggerToast('Kolom wajib isi tidak boleh kosong');
         const firstEmpty = profileFormRef.current?.querySelector(
-          'input[data-empty="true"], textarea[data-empty="true"]'
+          'input[data-empty="true"], select[data-empty="true"], textarea[data-empty="true"]'
         );
         firstEmpty?.focus();
         return;
@@ -3836,7 +3884,7 @@ export default function App() {
         });
         triggerToast('Kolom wajib isi tidak boleh kosong');
         const firstEmpty = profileFormRef.current?.querySelector(
-          'input[data-empty="true"], textarea[data-empty="true"]'
+          'input[data-empty="true"], select[data-empty="true"], textarea[data-empty="true"]'
         );
         firstEmpty?.focus();
         return;
@@ -6249,11 +6297,11 @@ export default function App() {
                         onChange={(e) => setWorkerFavCategory(e.target.value)}
                         className="frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
                       >
-                        <option value="Logistics & Warehouse">
-                          Logistics &amp; Warehouse
-                        </option>
-                        <option value="Event Staff">Event Staff</option>
-                        <option value="Hospitality">Hospitality</option>
+                        {JOB_CATEGORIES.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -6290,8 +6338,7 @@ export default function App() {
                       >
                         Bidang Industri *
                       </label>
-                      <input
-                        type="text"
+                      <select
                         required
                         value={hrdProfile.industry}
                         onChange={(e) =>
@@ -6300,9 +6347,10 @@ export default function App() {
                             industry: e.target.value
                           })
                         }
-                        placeholder="Contoh: Logistik / Event / Perhotelan"
                         className="frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
-                      />
+                      >
+                        {renderIndustryOptions(hrdProfile.industry)}
+                      </select>
                     </div>
                   </div>
 
@@ -6389,11 +6437,17 @@ export default function App() {
                   <input
                     type="password"
                     required
+                    minLength={6}
                     value={registerPassword}
                     onChange={(e) => setRegisterPassword(e.target.value)}
-                    placeholder="Min. 4 karakter"
+                    placeholder="Min. 6 karakter"
                     className="frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
                   />
+                  {registerPassword.length > 0 && registerPassword.length < 6 && (
+                    <span className="block text-[11px] font-semibold text-red-600 mt-1">
+                      Kata sandi minimal 6 karakter ({registerPassword.length}/6).
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -6687,11 +6741,11 @@ export default function App() {
                   }}
                 >
                   <option value="ALL">Semua Kategori</option>
-                  <option value="Logistics & Warehouse">
-                    Logistics &amp; Warehouse
-                  </option>
-                  <option value="Event Staff">Event Staff</option>
-                  <option value="Hospitality">Hospitality</option>
+                  {JOB_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -6803,8 +6857,7 @@ export default function App() {
                 >
                   Bidang Industri
                 </label>
-                <input
-                  type="text"
+                <select
                   value={hrdProfile.industry}
                   onChange={(e) =>
                     setHrdProfile({ ...hrdProfile, industry: e.target.value })
@@ -6815,7 +6868,9 @@ export default function App() {
                     borderColor: 'var(--border)',
                     color: 'var(--text)'
                   }}
-                />
+                >
+                  {renderIndustryOptions(hrdProfile.industry)}
+                </select>
               </div>
               <div>
                 <label
@@ -7610,10 +7665,9 @@ export default function App() {
                       >
                         Bidang Industri *
                       </label>
-                      <input
+                      <select
                         id="profHrdIndustry"
                         name="industry"
-                        type="text"
                         data-empty={hEmptyIndustry ? 'true' : 'false'}
                         aria-invalid={hEmptyIndustry ? 'true' : 'false'}
                         aria-describedby={hEmptyIndustry ? 'errHrdIndustry' : undefined}
@@ -7627,11 +7681,12 @@ export default function App() {
                             setProfileFormFeedback(null);
                           }
                         }}
-                        placeholder="Contoh: Logistik / Event / Perhotelan"
                         className={`frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none ${
                           hEmptyIndustry ? 'field-invalid' : ''
                         }`}
-                      />
+                      >
+                        {renderIndustryOptions(hrdProfileDraft.industry)}
+                      </select>
                       {hEmptyIndustry && (
                         <span
                           id="errHrdIndustry"
@@ -8578,7 +8633,7 @@ export default function App() {
                                 color: 'var(--primary)'
                               }}
                             >
-                              {job.category}
+                              {getJobCategoryLabel(job.category)}
                             </span>
                             {isRecommended && (
                               <span className="text-[10px] font-bold text-accent-primary whitespace-nowrap">
@@ -8719,11 +8774,11 @@ export default function App() {
                       }}
                     >
                       <option value="ALL">Semua Kategori</option>
-                      <option value="Logistics & Warehouse">
-                        Logistics &amp; Warehouse
-                      </option>
-                      <option value="Event Staff">Event Staff</option>
-                      <option value="Hospitality">Hospitality</option>
+                      {JOB_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -8872,7 +8927,7 @@ export default function App() {
                                 color: 'var(--primary)'
                               }}
                             >
-                              {job.category}
+                              {getJobCategoryLabel(job.category)}
                               {job.escrowStage === 'HELD' ? ' • Lunas' : ''}
                             </span>
                             <span className="text-[11px] font-medium">
@@ -8933,7 +8988,7 @@ export default function App() {
                                 color: 'var(--primary)'
                               }}
                             >
-                              {modalJob.category}
+                              {getJobCategoryLabel(modalJob.category)}
                             </span>
                             <span className="text-[11px] font-medium text-[#526382]">
                               {modalJob.scheduleType}
@@ -11617,11 +11672,11 @@ export default function App() {
                       color: 'var(--text)'
                     }}
                   >
-                    <option value="Logistics & Warehouse">
-                      Logistics &amp; Warehouse
-                    </option>
-                    <option value="Event Staff">Event Staff</option>
-                    <option value="Hospitality">Hospitality</option>
+                    {JOB_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -11965,11 +12020,11 @@ export default function App() {
                     }
                     className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none"
                   >
-                    <option value="Logistics & Warehouse">
-                      Logistics &amp; Warehouse
-                    </option>
-                    <option value="Event Staff">Event Staff</option>
-                    <option value="Hospitality">Hospitality</option>
+                    {JOB_CATEGORIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
