@@ -1216,6 +1216,33 @@ const computeExperienceMfepScore = (experiences) => {
   return Math.min(100, 78 + list.length * 8 + (hasRichDesc ? 4 : 0));
 };
 
+const MFEP_FACTORS = [
+  { key: 'exp', label: 'Pengalaman Kerja', weight: 40 },
+  { key: 'avail', label: 'Kecocokan Jadwal Shift', weight: 30 },
+  { key: 'dist', label: 'Jarak Domisili', weight: 20 },
+  { key: 'doc', label: 'Kelengkapan Dokumen', weight: 10 }
+];
+
+const getMfepBreakdown = (candidate) => {
+  const factors = MFEP_FACTORS.map((factor) => {
+    const value = Number(candidate?.[factor.key] ?? 0);
+    return {
+      ...factor,
+      value,
+      weightedScore: (value * factor.weight) / 100
+    };
+  });
+
+  return {
+    factors,
+    totalWeight: factors.reduce((total, factor) => total + factor.weight, 0),
+    totalScore: factors.reduce(
+      (total, factor) => total + factor.weightedScore,
+      0
+    )
+  };
+};
+
 const JOB_RECOMMENDATION_WEIGHTS = {
   experience: 40,
   location: 35,
@@ -3206,6 +3233,7 @@ export default function App() {
   const [applicantRoleFilter, setApplicantRoleFilter] = useState('ALL');
   const [applicantStatusFilter, setApplicantStatusFilter] = useState('ALL');
   const [applicantCrudModal, setApplicantCrudModal] = useState(null);
+  const [mfepDetailCandidate, setMfepDetailCandidate] = useState(null);
   const [applicantFormError, setApplicantFormError] = useState('');
   const [confirmDeleteApplicant, setConfirmDeleteApplicant] = useState(null);
   const [previewDocModal, setPreviewDocModal] = useState(null);
@@ -3313,6 +3341,7 @@ export default function App() {
   const editJobDialogTitleId = useId();
   const confirmJobDialogTitleId = useId();
   const applicantCrudDialogTitleId = useId();
+  const mfepDetailDialogTitleId = useId();
   const deleteApplicantDialogTitleId = useId();
   const rateWorkerDialogTitleId = useId();
   const resetDemoDialogTitleId = useId();
@@ -3849,23 +3878,12 @@ export default function App() {
 
   // MFEP Ranked Candidates (US-13: Penilaian berkas otomatis menggunakan MFEP)
   const rankedCandidates = useMemo(() => {
-    const wExp = 0.4;
-    const wAvail = 0.3;
-    const wDist = 0.2;
-    const wDoc = 0.1;
-
     return hrdCandidates
       .map((c) => {
-        const mfepScore = (
-          (c.exp * wExp +
-            c.avail * wAvail +
-            c.dist * wDist +
-            c.doc * wDoc) /
-          100
-        ).toFixed(3);
+        const { totalScore } = getMfepBreakdown(c);
         return {
           ...c,
-          mfepScore
+          mfepScore: totalScore.toFixed(2)
         };
       })
       .sort((a, b) => Number(b.mfepScore) - Number(a.mfepScore));
@@ -5779,7 +5797,7 @@ export default function App() {
       return;
     }
     const headers = [
-      'Rank,Nama Kandidat,Kontak,Domisili,Rekening Pencairan,Posisi,Tanggal Kerja,Jadwal Shift,Upah Harian,Jumlah Berkas,Skor MFEP,Status\n'
+      'Rank,Nama Kandidat,Kontak,Domisili,Rekening Pencairan,Posisi,Tanggal Kerja,Jadwal Shift,Upah Harian,Jumlah Berkas,Skor MFEP (0-100),Status\n'
     ];
     const rows = acceptedCandidates.map((c, i) => {
       const matchedJob = jobs.find(
@@ -10465,7 +10483,7 @@ export default function App() {
                               {cand.status}
                             </span>
                             <span className="text-xs font-mono-metric font-semibold text-accent-primary">
-                              Skor MFEP: {cand.mfepScore}
+                              Skor MFEP: {cand.mfepScore}/100
                             </span>
                             <span className="text-[11px] text-[#526382]">
                               {cand.appliedAt || 'Terdaftar'}
@@ -10664,7 +10682,7 @@ export default function App() {
                               color: 'var(--primary)'
                             }}
                           >
-                            Rank #{idx + 1} &bull; Skor MFEP: {cand.mfepScore}
+                            Rank #{idx + 1} &bull; Skor MFEP: {cand.mfepScore}/100
                           </span>
                           <span
                             className="text-xs font-semibold"
@@ -10689,6 +10707,13 @@ export default function App() {
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setMfepDetailCandidate(cand)}
+                          className="btn-pill-secondary px-4 py-2 text-xs"
+                        >
+                          Rincian MFEP
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -12983,6 +13008,118 @@ export default function App() {
             </form>
           </div>
         )}
+      </NativeModalDialog>
+
+      {/* NATIVE MODAL: RINCIAN PERHITUNGAN MFEP KANDIDAT */}
+      <NativeModalDialog
+        open={Boolean(mfepDetailCandidate)}
+        onClose={() => setMfepDetailCandidate(null)}
+        labelledBy={mfepDetailDialogTitleId}
+        maxWidthClass="max-w-2xl"
+      >
+        {mfepDetailCandidate && (() => {
+          const breakdown = getMfepBreakdown(mfepDetailCandidate);
+
+          return (
+            <div>
+              <div className="flex items-center justify-between gap-4 pb-4 mb-5 border-b border-[#DCE8FD]">
+                <div>
+                  <span className="text-[11px] font-semibold text-accent-primary">
+                    Transparansi Penilaian
+                  </span>
+                  <h1 id={mfepDetailDialogTitleId} className="heading-tight text-xl">
+                    Rincian Skor MFEP
+                  </h1>
+                  <p className="text-xs mt-1">
+                    {mfepDetailCandidate.name} &bull; {mfepDetailCandidate.roleTarget}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMfepDetailCandidate(null)}
+                  className="p-2 rounded-full hover:bg-white/80"
+                  aria-label="Tutup rincian MFEP"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-[#CBDDFC]">
+                <table className="w-full min-w-[520px] text-left text-xs">
+                  <thead className="bg-[#F5F8FF]">
+                    <tr>
+                      <th className="px-3 py-3 font-semibold">Faktor Penilaian</th>
+                      <th className="px-3 py-3 text-right font-semibold">Nilai (0–100)</th>
+                      <th className="px-3 py-3 text-right font-semibold">Bobot</th>
+                      <th className="px-3 py-3 text-right font-semibold">Nilai × Bobot</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {breakdown.factors.map((factor) => (
+                      <tr key={factor.key} className="border-t border-[#DCE8FD]">
+                        <th scope="row" className="px-3 py-3 font-medium">
+                          {factor.label}
+                        </th>
+                        <td className="px-3 py-3 text-right font-mono-metric">
+                          {factor.value.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono-metric">
+                          {factor.weight}%
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono-metric font-semibold">
+                          {factor.weightedScore.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-[#BFD6FA] bg-[#F5F8FF]">
+                    <tr>
+                      <th scope="row" className="px-3 py-3 font-bold">
+                        Total
+                      </th>
+                      <td className="px-3 py-3" />
+                      <td className="px-3 py-3 text-right font-mono-metric font-bold">
+                        {breakdown.totalWeight}%
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono-metric font-bold text-accent-primary">
+                        {breakdown.totalScore.toFixed(2)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              <div className="mt-4 p-4 rounded-xl border border-[#CBDDFC] bg-[#F5F8FF] space-y-2 text-xs">
+                <p className="font-bold" style={{ color: 'var(--text)' }}>
+                  Logika Perhitungan
+                </p>
+                <p>
+                  Skor MFEP = Σ (nilai faktor × bobot faktor / 100). Bobot seluruh
+                  faktor harus berjumlah 100%.
+                </p>
+                <p className="font-mono-metric leading-relaxed">
+                  {breakdown.factors
+                    .map(
+                      (factor) =>
+                        `(${factor.value.toFixed(2)} × ${factor.weight} / 100)`
+                    )
+                    .join(' + ')}{' '}
+                  = <strong>{breakdown.totalScore.toFixed(2)} / 100</strong>
+                </p>
+              </div>
+
+              <div className="flex justify-end pt-5">
+                <button
+                  type="button"
+                  onClick={() => setMfepDetailCandidate(null)}
+                  className="btn-pill-primary px-5 py-2.5 text-xs"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </NativeModalDialog>
 
       {/* NATIVE MODAL (US-12): KONFIRMASI HAPUS PELAMAR */}
