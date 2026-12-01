@@ -1012,6 +1012,114 @@ const HarianLogo = ({ size = 'md' }) => {
 // ============================================================================
 const HARIAN_DB_STORAGE_KEY = 'harian_sprint4_db_v1';
 const HARIAN_SESSION_STORAGE_KEY = 'harian_sprint3_session_v1';
+const HARIAN_ACCOUNTS_STORAGE_KEY = 'harian_accounts_v1';
+
+// Akun terdaftar (US-01/US-02). Password disimpan sebagai hash SHA-256 dari "email:password".
+const DEMO_WORKER_ACCOUNT_ID = 'worker-demo-budi';
+const DEMO_HRD_ACCOUNT_ID = 'hrd-demo-karyamaju';
+const DEMO_HRD_COMPANY = 'PT Karya Maju';
+const DEMO_ACCOUNTS = [
+  {
+    id: DEMO_WORKER_ACCOUNT_ID,
+    email: 'budisantoso@gmail.com',
+    role: 'worker',
+    // harian123
+    passwordHash:
+      '5ce2c5f4a7d4d919c09bd1a931c5c24b6f6925e7bfa54301f17f23463bf7988e',
+    createdAt: 'Akun demo'
+  },
+  {
+    id: DEMO_HRD_ACCOUNT_ID,
+    email: 'hrd@karyamaju.co.id',
+    role: 'hrd',
+    // harian123
+    passwordHash:
+      'cce6c0f3681ccad5ee307a39c6cea2b9feb927e2802d7f96723955de0811e769',
+    createdAt: 'Akun demo'
+  },
+  {
+    id: 'hrd-demo-fastlogistics',
+    email: 'hrd@fastlogistics.id',
+    role: 'hrd',
+    // harian123
+    passwordHash:
+      '49e7117b0e254bd38b1673b2a7d41d7bcfc8fe017900bdec52a97651dd130eeb',
+    createdAt: 'Akun demo'
+  },
+  {
+    id: 'hrd-demo-hotelmulia',
+    email: 'hrd@hotelmulia.id',
+    role: 'hrd',
+    // harian123
+    passwordHash:
+      '92bee063927201d3f150404cd0e76719eae277347aaf7b2ef5f24bb575c8c497',
+    createdAt: 'Akun demo'
+  },
+  {
+    id: 'hrd-demo-restoranfgh',
+    email: 'hrd@restoranfgh.id',
+    role: 'hrd',
+    // harian123
+    passwordHash:
+      '7bf76c330d36f62791a2d7464c7e6f088619d41148f2e63146c3699a137767f9',
+    createdAt: 'Akun demo'
+  }
+];
+
+// Seed companies (other than PT Karya Maju) and the demo HRD account that owns their jobs.
+const DEMO_COMPANY_ACCOUNTS = [
+  {
+    accountId: 'hrd-demo-fastlogistics',
+    companyName: 'FastLogistics ID',
+    industry: 'Logistik & Pergudangan',
+    picContact: 'Andi Pratama (+62 811-1000-2001)',
+    location: 'Bekasi'
+  },
+  {
+    accountId: 'hrd-demo-hotelmulia',
+    companyName: 'Hotel Mulia Senayan',
+    industry: 'Perhotelan',
+    picContact: 'Sari Dewi (+62 811-1000-2002)',
+    location: 'Jakarta Pusat'
+  },
+  {
+    accountId: 'hrd-demo-restoranfgh',
+    companyName: 'Restoran FGH Sudirman',
+    industry: 'Food & Beverage',
+    picContact: 'Yoga Saputra (+62 811-1000-2003)',
+    location: 'Jakarta Selatan'
+  }
+];
+
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+const isValidEmailFormat = (email) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email));
+
+const hashPassword = async (email, password) => {
+  const data = new TextEncoder().encode(`${normalizeEmail(email)}:${password}`);
+  const digest = await window.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+};
+
+const loadPersistedAccounts = () => {
+  let stored = [];
+  if (typeof window !== 'undefined') {
+    try {
+      const parsed = JSON.parse(
+        window.localStorage.getItem(HARIAN_ACCOUNTS_STORAGE_KEY) || '[]'
+      );
+      if (Array.isArray(parsed)) stored = parsed;
+    } catch {
+      stored = [];
+    }
+  }
+  const missingDemo = DEMO_ACCOUNTS.filter(
+    (demo) => !stored.some((acc) => acc.id === demo.id)
+  );
+  return [...missingDemo, ...stored];
+};
 
 const BANK_PROVIDER_OPTIONS = [
   'BCA',
@@ -1235,6 +1343,7 @@ const getHPlus2DateLabel = () => {
 const loadPersistedSession = () => {
   const fallback = {
     authenticatedRole: null,
+    accountId: null,
     activeView: 'landing',
     workerSubTab: 'explore',
     hrdSubTab: 'jobs',
@@ -1245,8 +1354,18 @@ const loadPersistedSession = () => {
     const raw = window.localStorage.getItem(HARIAN_SESSION_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    const accountId =
+      typeof parsed.accountId === 'string' &&
+      loadPersistedAccounts().some(
+        (acc) =>
+          acc.id === parsed.accountId && acc.role === parsed.authenticatedRole
+      )
+        ? parsed.accountId
+        : null;
+    // A session is only valid when it points at a registered account.
     const role =
-      parsed.authenticatedRole === 'worker' || parsed.authenticatedRole === 'hrd'
+      accountId &&
+      (parsed.authenticatedRole === 'worker' || parsed.authenticatedRole === 'hrd')
         ? parsed.authenticatedRole
         : null;
 
@@ -1281,6 +1400,7 @@ const loadPersistedSession = () => {
 
     return {
       authenticatedRole: role,
+      accountId: role ? accountId : null,
       activeView: view,
       workerSubTab,
       hrdSubTab,
@@ -1496,6 +1616,29 @@ const INITIAL_HRD_PROFILE = {
     'Instansi penyelenggara pameran nasional dan manajemen operasional gudang terpadu yang berkomitmen pada transparansi upah harian via Payment Gateway.',
   paymentMethod: 'Virtual Account BCA (Escrow HarianPay)'
 };
+
+// Empty profiles for newly registered accounts (and the signed-out register form).
+const createBlankWorkerProfile = (id = '') => ({
+  id,
+  fullName: '',
+  phone: '',
+  city: '',
+  bio: '',
+  bankName: 'BCA',
+  accountNumber: '',
+  accountHolder: '',
+  bankAccount: '',
+  experiences: []
+});
+
+const createBlankHrdProfile = () => ({
+  companyName: '',
+  industry: '',
+  picContact: '',
+  location: '',
+  description: '',
+  paymentMethod: 'Virtual Account BCA (Escrow HarianPay)'
+});
 
 const getTodayIsoDate = () => {
   const now = new Date();
@@ -2262,7 +2405,7 @@ const normalizeWorkerCandidates = (candidates, workerProfileId) => {
   });
 };
 
-const loadPersistedSprint3Db = () => {
+const loadPersistedSprint3DbRaw = () => {
   if (typeof window === 'undefined') {
     return {
       workerProfile: INITIAL_WORKER_PROFILE,
@@ -2363,6 +2506,83 @@ const loadPersistedSprint3Db = () => {
       hrdNotifications: []
     };
   }
+};
+
+// Per-account layer: each account keeps its own profile (and HRD wallet) in
+// `accountData`, and shared records are tagged with the account that owns them
+// (jobs.ownerId, applications.workerId, transactions/HRD notifications.ownerId).
+const loadPersistedSprint3Db = () => {
+  const db = loadPersistedSprint3DbRaw();
+  let storedAccountData = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const parsed = JSON.parse(
+        window.localStorage.getItem(HARIAN_DB_STORAGE_KEY) || 'null'
+      );
+      if (parsed?.accountData && typeof parsed.accountData === 'object') {
+        storedAccountData = parsed.accountData;
+      }
+    } catch {
+      storedAccountData = null;
+    }
+  }
+
+  // Older saves had one shared worker + one shared HRD: hand them to the demo accounts.
+  const demoAccountData = {
+    [DEMO_WORKER_ACCOUNT_ID]: {
+      profile: { ...db.workerProfile, id: DEMO_WORKER_ACCOUNT_ID }
+    },
+    [DEMO_HRD_ACCOUNT_ID]: {
+      profile: db.hrdProfile,
+      walletBalance: db.hrdWalletBalance
+    }
+  };
+  DEMO_COMPANY_ACCOUNTS.forEach(({ accountId, ...profile }) => {
+    demoAccountData[accountId] = {
+      profile: {
+        ...createBlankHrdProfile(),
+        ...profile,
+        description: `Akun demo ${profile.companyName} di platform HARIAN.`
+      },
+      walletBalance: 10000000
+    };
+  });
+  const accountData = { ...demoAccountData, ...(storedAccountData || {}) };
+
+  const demoCompany =
+    accountData[DEMO_HRD_ACCOUNT_ID]?.profile?.companyName || DEMO_HRD_COMPANY;
+  const ownerByCompany = new Map(
+    DEMO_COMPANY_ACCOUNTS.map((c) => [c.companyName, c.accountId])
+  );
+  const jobs = db.jobs.map((j) =>
+    'ownerId' in j
+      ? j
+      : {
+          ...j,
+          ownerId:
+            j.company === DEMO_HRD_COMPANY || j.company === demoCompany
+              ? DEMO_HRD_ACCOUNT_ID
+              : ownerByCompany.get(j.company) || null
+        }
+  );
+  const ownerByJobId = new Map(jobs.map((j) => [j.id, j.ownerId]));
+
+  return {
+    ...db,
+    jobs,
+    applications: db.applications.map((a) =>
+      a.workerId ? a : { ...a, workerId: DEMO_WORKER_ACCOUNT_ID }
+    ),
+    paymentTransactions: db.paymentTransactions.map((t) =>
+      t.ownerId ? t : { ...t, ownerId: DEMO_HRD_ACCOUNT_ID }
+    ),
+    hrdNotifications: db.hrdNotifications.map((n) =>
+      n.ownerId
+        ? n
+        : { ...n, ownerId: ownerByJobId.get(n.jobId) || DEMO_HRD_ACCOUNT_ID }
+    ),
+    accountData
+  };
 };
 
 const CARA_KERJA_STEPS = {
@@ -2570,9 +2790,9 @@ export default function App() {
 
   // Registration & Post-Register Onboarding States (With Receipt & Service Fee Consent)
   const [registerRole, setRegisterRole] = useState('worker'); // 'worker' | 'hrd'
-  const [registerEmail, setRegisterEmail] = useState('budi.santoso@gmail.com');
-  const [registerPassword, setRegisterPassword] = useState('harian123');
-  const [registerConfirmPassword, setRegisterConfirmPassword] = useState('harian123');
+  const [registerEmail, setRegisterEmail] = useState('');
+  const [registerPassword, setRegisterPassword] = useState('');
+  const [registerConfirmPassword, setRegisterConfirmPassword] = useState('');
   const [sampleReceiptRate, setSampleReceiptRate] = useState(150000);
   const [agreeServiceFee, setAgreeServiceFee] = useState(false);
   const [showTermsServiceModal, setShowTermsServiceModal] = useState(false);
@@ -2582,17 +2802,46 @@ export default function App() {
     'Logistics & Warehouse'
   );
   const initialDb = useMemo(() => loadPersistedSprint3Db(), []);
+
+  // Registered accounts + the signed-in account (US-01, US-02)
+  const [accounts, setAccounts] = useState(loadPersistedAccounts);
+  const [activeAccountId, setActiveAccountId] = useState(initialSession.accountId);
+  const [accountData, setAccountData] = useState(initialDb.accountData);
+  const [registerError, setRegisterError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  // workerProfile / hrdProfile / hrdWalletBalance always hold the signed-in account's data.
+  const initialAccountState = useMemo(() => {
+    const data = initialDb.accountData[initialSession.accountId] || {};
+    const isWorker = initialSession.authenticatedRole === 'worker';
+    const isHrd = initialSession.authenticatedRole === 'hrd';
+    return {
+      workerProfile: isWorker
+        ? {
+            ...createBlankWorkerProfile(initialSession.accountId),
+            ...(data.profile || {}),
+            id: initialSession.accountId
+          }
+        : createBlankWorkerProfile(),
+      hrdProfile: isHrd
+        ? { ...createBlankHrdProfile(), ...(data.profile || {}) }
+        : createBlankHrdProfile(),
+      walletBalance: isHrd ? Number(data.walletBalance || 0) : 0
+    };
+  }, [initialDb, initialSession]);
+
   const [hrdOnboardStep, setHrdOnboardStep] = useState(1);
-  const [hrdProfile, setHrdProfile] = useState(initialDb.hrdProfile);
+  const [hrdProfile, setHrdProfile] = useState(initialAccountState.hrdProfile);
 
   // Auth & Profile State (US-01, US-02, US-07)
   const [loginRole, setLoginRole] = useState('worker'); // 'worker' | 'hrd'
-  const [loginEmail, setLoginEmail] = useState('budisantoso@gmail.com');
-  const [loginPassword, setLoginPassword] = useState('harian123');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
-  const [workerProfile, setWorkerProfile] = useState(initialDb.workerProfile);
-  const [workerProfileDraft, setWorkerProfileDraft] = useState(initialDb.workerProfile);
-  const [hrdProfileDraft, setHrdProfileDraft] = useState(initialDb.hrdProfile);
+  const [workerProfile, setWorkerProfile] = useState(initialAccountState.workerProfile);
+  const [workerProfileDraft, setWorkerProfileDraft] = useState(
+    initialAccountState.workerProfile
+  );
+  const [hrdProfileDraft, setHrdProfileDraft] = useState(initialAccountState.hrdProfile);
   const [profileFormFeedback, setProfileFormFeedback] = useState(null);
   const [profileSubmittedOnce, setProfileSubmittedOnce] = useState(false);
   const profileFormRef = useRef(null);
@@ -2600,10 +2849,12 @@ export default function App() {
   // US-11: Worker Experience History & Bank Account States
   const [profileStep, setProfileStep] = useState(initialSession.profileStep || 1);
   const [bankFormDraft, setBankFormDraft] = useState({
-    bankName: initialDb.workerProfile.bankName || 'BCA',
-    accountNumber: initialDb.workerProfile.accountNumber || '',
+    bankName: initialAccountState.workerProfile.bankName || 'BCA',
+    accountNumber: initialAccountState.workerProfile.accountNumber || '',
     accountHolder:
-      initialDb.workerProfile.accountHolder || initialDb.workerProfile.fullName || ''
+      initialAccountState.workerProfile.accountHolder ||
+      initialAccountState.workerProfile.fullName ||
+      ''
   });
   const [bankSubmittedOnce, setBankSubmittedOnce] = useState(false);
   const [bankFormFeedback, setBankFormFeedback] = useState(null);
@@ -2630,7 +2881,9 @@ export default function App() {
   const [jobDetailModalId, setJobDetailModalId] = useState(null);
   const [workerSubTab, setWorkerSubTab] = useState(initialSession.workerSubTab); // 'explore' | 'applications'
   const [hrdSubTab, setHrdSubTab] = useState(initialSession.hrdSubTab); // 'jobs' | 'applicants' | 'mfep' | 'escrow'
-  const [hrdWalletBalance, setHrdWalletBalance] = useState(initialDb.hrdWalletBalance);
+  const [hrdWalletBalance, setHrdWalletBalance] = useState(
+    initialAccountState.walletBalance
+  );
   const [paymentTransactions, setPaymentTransactions] = useState(
     initialDb.paymentTransactions
   );
@@ -2682,6 +2935,7 @@ export default function App() {
         HARIAN_SESSION_STORAGE_KEY,
         JSON.stringify({
           authenticatedRole,
+          accountId: activeAccountId,
           activeView,
           workerSubTab,
           hrdSubTab,
@@ -2691,7 +2945,49 @@ export default function App() {
     } catch {
       // Ignore storage errors in restricted browsing modes
     }
-  }, [authenticatedRole, activeView, workerSubTab, hrdSubTab, profileStep]);
+  }, [
+    authenticatedRole,
+    activeAccountId,
+    activeView,
+    workerSubTab,
+    hrdSubTab,
+    profileStep
+  ]);
+
+  // Persist registered accounts (email, role, password hash)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        HARIAN_ACCOUNTS_STORAGE_KEY,
+        JSON.stringify(accounts)
+      );
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+  }, [accounts]);
+
+  // Keep the signed-in account's own data in its slot of accountData
+  useEffect(() => {
+    if (!activeAccountId || !authenticatedRole) return;
+    setAccountData((prev) => {
+      const nextEntry =
+        authenticatedRole === 'worker'
+          ? { ...prev[activeAccountId], profile: workerProfile }
+          : {
+              ...prev[activeAccountId],
+              profile: hrdProfile,
+              walletBalance: hrdWalletBalance
+            };
+      return { ...prev, [activeAccountId]: nextEntry };
+    });
+  }, [
+    activeAccountId,
+    authenticatedRole,
+    workerProfile,
+    hrdProfile,
+    hrdWalletBalance
+  ]);
 
   // Filter State (US-04, US-05)
   const [filterKeyword, setFilterKeyword] = useState('');
@@ -2747,8 +3043,7 @@ export default function App() {
         : [];
 
     const payload = {
-      workerProfile,
-      hrdProfile,
+      accountData,
       jobs,
       applications: applications.map((a) => ({
         ...a,
@@ -2759,7 +3054,6 @@ export default function App() {
         documents: compactDocs(c.documents)
       })),
       workerRatings,
-      hrdWalletBalance,
       paymentTransactions,
       workerNotifications,
       hrdNotifications
@@ -2789,13 +3083,11 @@ export default function App() {
       }
     }
   }, [
-    workerProfile,
-    hrdProfile,
+    accountData,
     jobs,
     applications,
     candidates,
     workerRatings,
-    hrdWalletBalance,
     paymentTransactions,
     workerNotifications,
     hrdNotifications
@@ -2997,8 +3289,67 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Clears per-account form state so one account never sees another's drafts.
+  const resetAccountScopedForms = () => {
+    setExpFormDraft({ role: '', company: '', period: '', description: '' });
+    setEditingExpId(null);
+    setProfileStep(1);
+    setBankFormFeedback(null);
+    setBankSubmittedOnce(false);
+    setExpFormFeedback(null);
+    setExpSubmittedOnce(false);
+    setProfileFormFeedback(null);
+    setProfileSubmittedOnce(false);
+    setApplyUploadDocs({ CV: null, KTP: null, 'Surat Pendukung': null });
+    setApplyUploadError('');
+    setHrdJobStatusFilter('ALL');
+    setApplicantSearchQuery('');
+    setApplicantRoleFilter('ALL');
+    setApplicantStatusFilter('ALL');
+  };
+
+  // Loads an account's saved data into the "active account" states and signs it in.
+  const loadAccountIntoState = (account, dataMap = accountData) => {
+    const data = dataMap[account.id] || {};
+    if (account.role === 'worker') {
+      const profile = {
+        ...createBlankWorkerProfile(account.id),
+        ...(data.profile || {}),
+        id: account.id
+      };
+      setWorkerProfile(profile);
+      setWorkerProfileDraft(profile);
+      setBankFormDraft({
+        bankName: profile.bankName || 'BCA',
+        accountNumber: profile.accountNumber || '',
+        accountHolder: profile.accountHolder || profile.fullName || ''
+      });
+    } else {
+      const profile = { ...createBlankHrdProfile(), ...(data.profile || {}) };
+      setHrdProfile(profile);
+      setHrdProfileDraft(profile);
+      setHrdWalletBalance(Number(data.walletBalance || 0));
+    }
+    resetAccountScopedForms();
+    setActiveAccountId(account.id);
+    setAuthenticatedRole(account.role);
+  };
+
   const handleLogout = () => {
     setAuthenticatedRole(null);
+    setActiveAccountId(null);
+    // Data is already saved in accountData; clear the active copies.
+    const blankWorker = createBlankWorkerProfile();
+    const blankHrd = createBlankHrdProfile();
+    setWorkerProfile(blankWorker);
+    setWorkerProfileDraft(blankWorker);
+    setHrdProfile(blankHrd);
+    setHrdProfileDraft(blankHrd);
+    setHrdWalletBalance(0);
+    setBankFormDraft({ bankName: 'BCA', accountNumber: '', accountHolder: '' });
+    resetAccountScopedForms();
+    setLoginPassword('');
+    setLoginError('');
     setJobDetailModalId(null);
     setShowCreateJobModal(false);
     setEditingJobModal(null);
@@ -3006,6 +3357,7 @@ export default function App() {
     setApplicantCrudModal(null);
     setConfirmDeleteApplicant(null);
     setPreviewDocModal(null);
+    setRateWorkerModal(null);
     setPaymentModal(null);
     setReceiptPreviewTx(null);
     setConfirmCancelAppModal(null);
@@ -3023,36 +3375,24 @@ export default function App() {
         // Ignore storage cleanup error
       }
     }
-    setWorkerProfile(INITIAL_WORKER_PROFILE);
-    setWorkerProfileDraft(INITIAL_WORKER_PROFILE);
-    setBankFormDraft({
-      bankName: INITIAL_WORKER_PROFILE.bankName,
-      accountNumber: INITIAL_WORKER_PROFILE.accountNumber,
-      accountHolder: INITIAL_WORKER_PROFILE.accountHolder
-    });
-    setExpFormDraft({ role: '', company: '', period: '', description: '' });
-    setEditingExpId(null);
-    setProfileStep(1);
-    setBankFormFeedback(null);
-    setBankSubmittedOnce(false);
-    setExpFormFeedback(null);
-    setExpSubmittedOnce(false);
-    setHrdProfile(INITIAL_HRD_PROFILE);
-    setHrdProfileDraft(INITIAL_HRD_PROFILE);
-    setJobs(INITIAL_JOBS);
-    setApplications(INITIAL_APPLICATIONS);
-    setCandidates(
-      normalizeWorkerCandidates(INITIAL_CANDIDATES, INITIAL_WORKER_PROFILE.id)
-    );
+    // With storage cleared the loader returns the seed data + demo account data.
+    const seed = loadPersistedSprint3Db();
+    // Registered (non-demo) accounts keep their profiles; demo accounts are reset.
+    const nextAccountData = { ...accountData, ...seed.accountData };
+    setAccountData(nextAccountData);
+    setJobs(seed.jobs);
+    setApplications(seed.applications);
+    setCandidates(seed.candidates);
     setWorkerRatings({ ...DEMO_WORKER_RATINGS });
-    setHrdWalletBalance(25000000);
-    setPaymentTransactions(INITIAL_TRANSACTIONS);
+    setPaymentTransactions(seed.paymentTransactions);
     setWorkerNotifications([]);
     setHrdNotifications([]);
-    setHrdJobStatusFilter('ALL');
-    setApplicantSearchQuery('');
-    setApplicantRoleFilter('ALL');
-    setApplicantStatusFilter('ALL');
+    const activeAccount = accounts.find((acc) => acc.id === activeAccountId);
+    if (activeAccount) {
+      loadAccountIntoState(activeAccount, nextAccountData);
+    } else {
+      resetAccountScopedForms();
+    }
     triggerToast('Seluruh data dummy uji coba berhasil dikembalikan ke kondisi awal.');
   };
 
@@ -3098,9 +3438,7 @@ export default function App() {
   const openRoleRegister = (role) => {
     if (authenticatedRole) return;
     setRegisterRole(role);
-    setRegisterEmail(
-      role === 'hrd' ? 'rekrutmen@karyamaju.co.id' : 'budi.santoso@gmail.com'
-    );
+    setRegisterError('');
     setAgreeServiceFee(false);
     switchView('register');
   };
@@ -3136,16 +3474,52 @@ export default function App() {
     filterMinRate
   ]);
 
+  // Per-account views of shared data: a worker sees only their own applications,
+  // an HRD account sees only the jobs it posted and the applicants to those jobs.
+  const myApplications = useMemo(
+    () =>
+      authenticatedRole === 'worker'
+        ? applications.filter((a) => a.workerId === activeAccountId)
+        : [],
+    [applications, authenticatedRole, activeAccountId]
+  );
+
+  const hrdJobs = useMemo(
+    () =>
+      authenticatedRole === 'hrd'
+        ? jobs.filter((j) => j.ownerId === activeAccountId)
+        : [],
+    [jobs, authenticatedRole, activeAccountId]
+  );
+
+  const hrdCandidates = useMemo(() => {
+    const ownJobIds = new Set(hrdJobs.map((j) => j.id));
+    return candidates.filter((c) => ownJobIds.has(c.jobId));
+  }, [candidates, hrdJobs]);
+
+  const myPaymentTransactions = useMemo(
+    () => paymentTransactions.filter((tx) => tx.ownerId === activeAccountId),
+    [paymentTransactions, activeAccountId]
+  );
+
+  const myHrdNotifications = useMemo(
+    () =>
+      authenticatedRole === 'hrd'
+        ? hrdNotifications.filter((n) => n.ownerId === activeAccountId)
+        : [],
+    [hrdNotifications, authenticatedRole, activeAccountId]
+  );
+
   const workerJobRecommendations = useMemo(
-    () => buildWorkerJobRecommendations(jobs, applications, workerProfile),
-    [jobs, applications, workerProfile]
+    () => buildWorkerJobRecommendations(jobs, myApplications, workerProfile),
+    [jobs, myApplications, workerProfile]
   );
 
   // Filtered Jobs for HRD Management Table (US-08)
   const hrdFilteredJobs = useMemo(() => {
-    if (hrdJobStatusFilter === 'ALL') return jobs;
-    return jobs.filter((j) => (j.status || 'OPEN') === hrdJobStatusFilter);
-  }, [jobs, hrdJobStatusFilter]);
+    if (hrdJobStatusFilter === 'ALL') return hrdJobs;
+    return hrdJobs.filter((j) => (j.status || 'OPEN') === hrdJobStatusFilter);
+  }, [hrdJobs, hrdJobStatusFilter]);
 
   const selectedJob = useMemo(() => {
     return (
@@ -3162,7 +3536,7 @@ export default function App() {
     const wDist = 0.2;
     const wDoc = 0.1;
 
-    return candidates
+    return hrdCandidates
       .map((c) => {
         const mfepScore = (
           (c.exp * wExp +
@@ -3177,7 +3551,7 @@ export default function App() {
         };
       })
       .sort((a, b) => Number(b.mfepScore) - Number(a.mfepScore));
-  }, [candidates]);
+  }, [hrdCandidates]);
 
   // Filtered Candidates for US-12 "Kelola Pelamar"
   const filteredApplicantsList = useMemo(() => {
@@ -3217,59 +3591,179 @@ export default function App() {
       amount: Number(amount || 0),
       status,
       createdAt: nowTimeLabel(),
-      lineItem
+      lineItem,
+      ownerId: activeAccountId
     };
     setPaymentTransactions((prev) => [tx, ...prev]);
     return tx;
   };
 
-  // Auth Handlers (US-01, US-02)
-  const handleRegisterSubmit = (e) => {
+  // Auth Handlers (US-01, US-02): real accounts stored per email + role.
+  const ROLE_LABEL = { worker: 'Pekerja Harian', hrd: 'Instansi/HRD' };
+
+  const failRegister = (message) => {
+    setRegisterError(message);
+    triggerToast(message);
+  };
+
+  const handleRegisterSubmit = async (e) => {
     e.preventDefault();
+    if (authBusy) return;
+    setRegisterError('');
     if (!agreeServiceFee) {
-      triggerToast(
+      failRegister(
         'Mohon centang persetujuan Syarat & Ketentuan serta Service Charge 10% terlebih dahulu.'
       );
       return;
     }
+    const email = normalizeEmail(registerEmail);
+    if (!isValidEmailFormat(email)) {
+      failRegister('Format email tidak valid. Contoh: nama@email.com');
+      return;
+    }
     if (registerPassword.length < 6) {
-      triggerToast('Kata sandi minimal 6 karakter agar akun Anda aman.');
+      failRegister('Kata sandi minimal 6 karakter agar akun Anda aman.');
       return;
     }
     if (registerPassword !== registerConfirmPassword) {
-      triggerToast('Konfirmasi kata sandi belum sesuai!');
+      failRegister('Konfirmasi kata sandi belum sesuai!');
       return;
     }
+    if (accounts.some((acc) => acc.email === email && acc.role === registerRole)) {
+      failRegister(
+        `Email ${email} sudah terdaftar sebagai ${ROLE_LABEL[registerRole]}. Silakan masuk.`
+      );
+      return;
+    }
+
+    setAuthBusy(true);
+    let passwordHash;
+    try {
+      passwordHash = await hashPassword(email, registerPassword);
+    } catch {
+      setAuthBusy(false);
+      failRegister(
+        'Browser tidak mendukung enkripsi kata sandi. Buka aplikasi lewat http://localhost atau HTTPS.'
+      );
+      return;
+    }
+    setAuthBusy(false);
+
+    const id = `${registerRole}-${Date.now().toString(36)}${Math.random()
+      .toString(36)
+      .slice(2, 6)}`;
+    const account = {
+      id,
+      email,
+      role: registerRole,
+      passwordHash,
+      createdAt: new Date().toISOString()
+    };
+
+    // The register form fields write into workerProfile / hrdProfile.
+    const entry =
+      registerRole === 'worker'
+        ? {
+            profile: {
+              ...createBlankWorkerProfile(id),
+              fullName: (workerProfile.fullName || '').trim(),
+              phone: (workerProfile.phone || '').trim(),
+              city: (workerProfile.city || '').trim(),
+              accountHolder: (workerProfile.fullName || '').trim()
+            }
+          }
+        : {
+            profile: {
+              ...createBlankHrdProfile(),
+              companyName: (hrdProfile.companyName || '').trim(),
+              industry: (hrdProfile.industry || '').trim(),
+              picContact: (hrdProfile.picContact || '').trim(),
+              paymentMethod:
+                hrdProfile.paymentMethod ||
+                createBlankHrdProfile().paymentMethod
+            },
+            walletBalance: 0
+          };
+    const nextAccountData = { ...accountData, [id]: entry };
+
+    setAccounts((prev) => [...prev, account]);
+    setAccountData(nextAccountData);
+    loadAccountIntoState(account, nextAccountData);
+    setLoginEmail(email);
+    setLoginRole(registerRole);
+    setRegisterPassword('');
+    setRegisterConfirmPassword('');
+
     if (registerRole === 'worker') {
       setFilterCategory(workerFavCategory);
-      setAuthenticatedRole('worker');
       triggerToast(
-        `Pendaftaran berhasil! Selamat datang di Portal Pekerja, ${workerProfile.fullName}.`
+        `Pendaftaran berhasil! Selamat datang di Portal Pekerja, ${entry.profile.fullName}.`
       );
       switchView('worker', 'worker');
     } else {
-      setAuthenticatedRole('hrd');
       triggerToast(
-        `Akun Instansi ${hrdProfile.companyName} aktif! Selamat datang di Portal Instansi.`
+        `Akun Instansi ${entry.profile.companyName} aktif! Selamat datang di Portal Instansi.`
       );
       switchView('hrd', 'hrd');
     }
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    if (loginPassword === 'salah123') {
-      setLoginError('Email atau Password salah, silahkan coba lagi.');
+    if (authBusy) return;
+    const email = normalizeEmail(loginEmail);
+    const wrongCredentials = 'Email atau Password salah, silahkan coba lagi.';
+    if (!email || !loginPassword) {
+      setLoginError(wrongCredentials);
       return;
     }
+
+    setAuthBusy(true);
+    let passwordHash = null;
+    try {
+      passwordHash = await hashPassword(email, loginPassword);
+    } catch {
+      passwordHash = null;
+    }
+    setAuthBusy(false);
+
+    const account = accounts.find(
+      (acc) => acc.email === email && acc.role === loginRole
+    );
+    if (!account || !passwordHash || account.passwordHash !== passwordHash) {
+      const otherRoleAccount = accounts.find(
+        (acc) =>
+          acc.email === email &&
+          acc.role !== loginRole &&
+          acc.passwordHash === passwordHash
+      );
+      setLoginError(
+        otherRoleAccount
+          ? `${wrongCredentials} Email ini terdaftar sebagai ${
+              ROLE_LABEL[otherRoleAccount.role]
+            }, pilih tab peran yang sesuai.`
+          : wrongCredentials
+      );
+      return;
+    }
+
     setLoginError('');
-    if (loginRole === 'hrd') {
-      setAuthenticatedRole('hrd');
-      triggerToast('Berhasil masuk ke Portal Instansi (HRD).');
+    setLoginPassword('');
+    loadAccountIntoState(account);
+    const savedProfile = accountData[account.id]?.profile || {};
+    if (account.role === 'hrd') {
+      triggerToast(
+        `Berhasil masuk ke Portal Instansi${
+          savedProfile.companyName ? ` ${savedProfile.companyName}` : ''
+        }.`
+      );
       switchView('hrd', 'hrd');
     } else {
-      setAuthenticatedRole('worker');
-      triggerToast(`Selamat datang kembali, ${workerProfile.fullName}!`);
+      triggerToast(
+        `Selamat datang kembali${
+          savedProfile.fullName ? `, ${savedProfile.fullName}` : ''
+        }!`
+      );
       switchView('worker', 'worker');
     }
   };
@@ -3300,7 +3794,6 @@ export default function App() {
         return;
       }
 
-      const prevName = workerProfile.fullName;
       const updatedWorker = {
         ...workerProfile,
         fullName: workerProfileDraft.fullName.trim(),
@@ -3313,9 +3806,7 @@ export default function App() {
 
       setCandidates((prev) =>
         prev.map((c) =>
-          c.workerId === workerProfile.id ||
-          c.name === prevName ||
-          c.id === 'cand-1'
+          c.workerId === workerProfile.id
             ? {
                 ...c,
                 name: updatedWorker.fullName,
@@ -3368,7 +3859,7 @@ export default function App() {
       if (oldCompanyName && oldCompanyName !== updatedHrd.companyName) {
         setJobs((prev) =>
           prev.map((j) =>
-            j.company === oldCompanyName
+            j.ownerId === activeAccountId
               ? { ...j, company: updatedHrd.companyName }
               : j
           )
@@ -3420,13 +3911,13 @@ export default function App() {
     });
     setCandidates((prev) =>
       prev.map((c) =>
-        c.workerId === workerProfile.id || c.id === 'cand-1'
+        c.workerId === workerProfile.id
           ? { ...c, bankAccount: validation.formatted }
           : c
       )
     );
 
-    const hasFailedPayout = applications.some(
+    const hasFailedPayout = myApplications.some(
       (a) => a.status === 'Gagal/Pending'
     );
     const successMsg = hasFailedPayout
@@ -3500,7 +3991,7 @@ export default function App() {
     setWorkerProfileDraft(updatedWorker);
     setCandidates((prev) =>
       prev.map((c) =>
-        c.workerId === workerProfile.id || c.id === 'cand-1'
+        c.workerId === workerProfile.id
           ? {
               ...c,
               exp: nextExpScore,
@@ -3538,7 +4029,7 @@ export default function App() {
     setWorkerProfileDraft(updatedWorker);
     setCandidates((prev) =>
       prev.map((c) =>
-        c.workerId === workerProfile.id || c.id === 'cand-1'
+        c.workerId === workerProfile.id
           ? {
               ...c,
               exp: nextExpScore,
@@ -3612,7 +4103,7 @@ export default function App() {
       );
       return false;
     }
-    const exists = applications.some(
+    const exists = myApplications.some(
       (a) => a.jobId === job.id && a.status !== 'Dibatalkan'
     );
     if (exists) {
@@ -3649,6 +4140,7 @@ export default function App() {
     setApplications((prev) => [
       {
         id: newAppId,
+        workerId: workerProfile.id,
         jobId: job.id,
         jobTitle: job.title,
         company: job.company,
@@ -3684,7 +4176,9 @@ export default function App() {
         applicationId: newAppId,
         jobId: job.id,
         name: workerProfile.fullName,
-        email: loginEmail || registerEmail || 'pekerja@harian.id',
+        email:
+          accounts.find((acc) => acc.id === activeAccountId)?.email ||
+          'pekerja@harian.id',
         phone: workerProfile.phone,
         city: workerProfile.city,
         bankAccount: workerProfile.bankAccount || '',
@@ -3707,6 +4201,7 @@ export default function App() {
     setHrdNotifications((prev) => [
       {
         id: 'hrd-notif-' + Date.now(),
+        ownerId: job.ownerId || null,
         jobId: job.id,
         jobTitle: job.title,
         applicantName: workerProfile.fullName,
@@ -4303,7 +4798,8 @@ export default function App() {
     const escrowNeeded = rateNum * quotaNum;
     const draftJobPayload = {
       title: newJobForm.title.trim(),
-      company: hrdProfile.companyName || 'PT Karya Maju',
+      company: hrdProfile.companyName || 'Instansi',
+      ownerId: activeAccountId,
       location: newJobForm.location.trim(),
       rate: rateNum,
       workDate: newJobForm.workDate.trim(),
@@ -4583,9 +5079,13 @@ export default function App() {
 
   // US-12: Applicant CRUD ("Kelola Pelamar") & Document Handlers
   const handleOpenCreateApplicant = () => {
+    if (hrdJobs.length === 0) {
+      triggerToast('Pasang lowongan terlebih dahulu sebelum menambah data pelamar.');
+      return;
+    }
     const defaultJob =
-      jobs.find((j) => j.status !== 'CLOSED' && j.status !== 'COMPLETED') ||
-      jobs[0];
+      hrdJobs.find((j) => j.status !== 'CLOSED' && j.status !== 'COMPLETED') ||
+      hrdJobs[0];
     setApplicantFormError('');
     setApplicantCrudModal({
       mode: 'create',
@@ -5958,14 +6458,32 @@ export default function App() {
                 </div>
               </div>
 
+              {registerError && (
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-2xl border text-xs font-semibold flex items-center gap-2"
+                  style={{
+                    backgroundColor: 'var(--primary-light)',
+                    borderColor: 'var(--primary)',
+                    color: 'var(--primary-dark)'
+                  }}
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{registerError}</span>
+                </div>
+              )}
+
               <button
                 type="submit"
+                disabled={authBusy}
                 className="btn-pill-primary w-full py-3.5 text-sm"
                 style={{
-                  opacity: agreeServiceFee ? 1 : 0.68
+                  opacity: agreeServiceFee && !authBusy ? 1 : 0.68
                 }}
               >
-                {registerRole === 'worker'
+                {authBusy
+                  ? 'Membuat akun...'
+                  : registerRole === 'worker'
                   ? 'Daftar & Masuk sebagai Pekerja'
                   : 'Daftar & Masuk sebagai Instansi'}
               </button>
@@ -6609,27 +7127,48 @@ export default function App() {
 
               <button
                 type="submit"
+                disabled={authBusy}
                 className="btn-pill-primary w-full py-3.5 text-sm mt-2"
+                style={{ opacity: authBusy ? 0.68 : 1 }}
               >
-                {loginRole === 'worker'
+                {authBusy
+                  ? 'Memeriksa akun...'
+                  : loginRole === 'worker'
                   ? 'Masuk ke Portal Pekerja'
                   : 'Masuk ke Portal Perusahaan (HRD)'}
               </button>
             </form>
 
-            <div className="mt-5 flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginPassword('salah123');
-                  setLoginError(
-                    'Email atau Password salah, silahkan coba lagi.'
-                  );
-                }}
-                className="text-[#526382] hover:text-[#1D6FE8] transition"
-              >
-                Simulasi Sandi Salah
-              </button>
+            {/* Demo accounts (password harian123) so testers can sign in quickly */}
+            <div className="mt-5 p-3.5 rounded-2xl border border-[#DCE8FD] bg-white/70 text-xs">
+              <div className="font-semibold text-[#091326] mb-2">
+                Akun demo {loginRole === 'worker' ? 'Pekerja' : 'Instansi'} (sandi:{' '}
+                <span className="font-mono-metric">harian123</span>)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {accounts
+                  .filter(
+                    (acc) =>
+                      acc.role === loginRole && acc.createdAt === 'Akun demo'
+                  )
+                  .map((acc) => (
+                    <button
+                      key={acc.id}
+                      type="button"
+                      onClick={() => {
+                        setLoginEmail(acc.email);
+                        setLoginPassword('harian123');
+                        setLoginError('');
+                      }}
+                      className="px-2.5 py-1 rounded-full border border-[#CBDDFC] bg-white hover:bg-[#EEF4FF] font-mono-metric text-[11px] text-[#1D6FE8] transition"
+                    >
+                      {acc.email}
+                    </button>
+                  ))}
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end text-xs">
               <div>
                 <span>Belum punya akun? </span>
                 <button
@@ -6677,7 +7216,7 @@ export default function App() {
       ? workerProfile.experiences
       : [];
     const currentExpMfepScore = computeExperienceMfepScore(workerExperiences);
-    const hasPendingFailedPayout = applications.some(
+    const hasPendingFailedPayout = myApplications.some(
       (a) => a.status === 'Gagal/Pending'
     );
 
@@ -7789,7 +8328,7 @@ export default function App() {
       (notification) => notification.workerId === workerProfile.id
     );
     const alreadyAppliedModal = modalJob
-      ? applications.some(
+      ? myApplications.some(
           (a) => a.jobId === modalJob.id && a.status !== 'Dibatalkan'
         )
       : false;
@@ -7851,7 +8390,7 @@ export default function App() {
                     color: 'var(--primary)'
                   }}
                 >
-                  {applications.length}
+                  {myApplications.length}
                 </span>
               </button>
               <button
@@ -8747,13 +9286,13 @@ export default function App() {
                       color: 'var(--primary)'
                     }}
                   >
-                    Total Lamaran: {applications.length}
+                    Total Lamaran: {myApplications.length}
                   </span>
                 </div>
               </div>
 
               <div className="space-y-4">
-                {applications.map((app) => {
+                {myApplications.map((app) => {
                   const grossRate = Number(app.payoutGrossAmount || app.rate || 0);
                   const serviceFee =
                     app.payoutFeeAmount ?? Math.round(grossRate * 0.1);
@@ -8954,19 +9493,19 @@ export default function App() {
   // 13. RENDER VIEW 5: PORTAL PERUSAHAAN / HRD (US-07, US-08, US-12, US-13, US-14, US-17, US-18, US-19, US-21)
   // ============================================================================
   const renderHrdPortalView = () => {
-    const totalEscrowHeld = jobs
+    const totalEscrowHeld = hrdJobs
       .filter((j) => j.escrowStage === 'HELD')
       .reduce((acc, j) => acc + Number(j.escrowHeld || 0), 0);
-    const totalPaidOutGross = jobs.reduce(
+    const totalPaidOutGross = hrdJobs.reduce(
       (acc, j) => acc + Number(j.escrowDisbursed || 0),
       0
     );
     const totalServiceFeeCollected = Math.round(totalPaidOutGross * 0.1);
     const totalPaidOutNet = totalPaidOutGross - totalServiceFeeCollected;
-    const totalPaidOutWorkers = candidates.filter(
+    const totalPaidOutWorkers = hrdCandidates.filter(
       (c) => c.status === 'Gaji Cair H+2'
     ).length;
-    const unpaidJobs = jobs.filter(
+    const unpaidJobs = hrdJobs.filter(
       (j) =>
         j.status !== 'CLOSED' &&
         j.status !== 'COMPLETED' &&
@@ -9021,12 +9560,12 @@ export default function App() {
                   {
                     id: 'jobs',
                     label: 'Kelola Lowongan',
-                    badge: jobs.length
+                    badge: hrdJobs.length
                   },
                   {
                     id: 'applicants',
                     label: 'Kelola Pelamar',
-                    badge: candidates.length
+                    badge: hrdCandidates.length
                   },
                   {
                     id: 'mfep',
@@ -9148,12 +9687,12 @@ export default function App() {
 
           {/* Right Main HRD Content */}
           <div className="lg:col-span-9">
-            {hrdNotifications.length > 0 && (
+            {myHrdNotifications.length > 0 && (
               <section
                 aria-label="Notifikasi lamaran baru"
                 className="space-y-2.5 mb-5"
               >
-                {hrdNotifications.slice(0, 2).map((notif) => (
+                {myHrdNotifications.slice(0, 2).map((notif) => (
                   <article
                     key={notif.id}
                     role="status"
@@ -9216,23 +9755,23 @@ export default function App() {
                 {/* Status Filter Pills */}
                 <div className="flex flex-wrap items-center gap-2 mb-5">
                   {[
-                    { id: 'ALL', label: `Semua (${jobs.length})` },
+                    { id: 'ALL', label: `Semua (${hrdJobs.length})` },
                     {
                       id: 'OPEN',
                       label: `Aktif (${
-                        jobs.filter((j) => (j.status || 'OPEN') === 'OPEN').length
+                        hrdJobs.filter((j) => (j.status || 'OPEN') === 'OPEN').length
                       })`
                     },
                     {
                       id: 'COMPLETED',
                       label: `Selesai H+2 (${
-                        jobs.filter((j) => j.status === 'COMPLETED').length
+                        hrdJobs.filter((j) => j.status === 'COMPLETED').length
                       })`
                     },
                     {
                       id: 'CLOSED',
                       label: `Ditutup (${
-                        jobs.filter((j) => j.status === 'CLOSED').length
+                        hrdJobs.filter((j) => j.status === 'CLOSED').length
                       })`
                     }
                   ].map((pill) => (
@@ -9474,8 +10013,8 @@ export default function App() {
                       <option value="ALL">Semua Posisi Lowongan</option>
                       {Array.from(
                         new Set([
-                          ...jobs.map((j) => j.title),
-                          ...candidates.map((c) => c.roleTarget)
+                          ...hrdJobs.map((j) => j.title),
+                          ...hrdCandidates.map((c) => c.roleTarget)
                         ])
                       ).map((roleTitle) => (
                         <option key={roleTitle} value={roleTitle}>
@@ -9953,7 +10492,7 @@ export default function App() {
                     </p>
                   </div>
                   <div className="space-y-4">
-                    {jobs.map((job) => {
+                    {hrdJobs.map((job) => {
                       const isClosedRefunded = job.status === 'CLOSED';
                       const isAllPaidOut =
                         job.escrowStage === 'PAID_H2' ||
@@ -10342,7 +10881,7 @@ export default function App() {
                   </div>
 
                   <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
-                    {paymentTransactions.map((tx) => (
+                    {myPaymentTransactions.map((tx) => (
                       <div
                         key={tx.id}
                         className="p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -11797,7 +12336,7 @@ export default function App() {
                     value={applicantCrudModal.data.roleTarget}
                     onChange={(e) => {
                       const chosenTitle = e.target.value;
-                      const foundJob = jobs.find((j) => j.title === chosenTitle);
+                      const foundJob = hrdJobs.find((j) => j.title === chosenTitle);
                       setApplicantCrudModal({
                         ...applicantCrudModal,
                         data: {
@@ -11811,7 +12350,7 @@ export default function App() {
                   >
                     {Array.from(
                       new Set([
-                        ...jobs.map((j) => j.title),
+                        ...hrdJobs.map((j) => j.title),
                         applicantCrudModal.data.roleTarget
                       ].filter(Boolean))
                     ).map((titleOpt) => (
