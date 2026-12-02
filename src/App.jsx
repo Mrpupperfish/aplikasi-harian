@@ -36,7 +36,8 @@ import {
   Lock,
   Unlock,
   CreditCard,
-  Copy
+  Copy,
+  Bell
 } from 'lucide-react';
 
 // ============================================================================
@@ -3831,6 +3832,24 @@ export default function App() {
   const [previewDocModal, setPreviewDocModal] = useState(null);
   // US-23: HRD rates a worker after their job is marked Selesai
   const [rateWorkerModal, setRateWorkerModal] = useState(null);
+  // Worker notification panel opened from the bell icon in the navbar
+  const [notifPanelOpen, setNotifPanelOpen] = useState(false);
+  const notifPanelRef = useRef(null);
+  useEffect(() => {
+    if (!notifPanelOpen) return undefined;
+    const handlePointerDown = (event) => {
+      if (!notifPanelRef.current?.contains(event.target)) setNotifPanelOpen(false);
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setNotifPanelOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [notifPanelOpen]);
   // Confirmation dialog for "Reset Akun Demo"
   const [confirmResetDemo, setConfirmResetDemo] = useState(false);
 
@@ -4252,6 +4271,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    setNotifPanelOpen(false);
     setAuthenticatedRole(null);
     setActiveAccountId(null);
     // Data is already saved in accountData; clear the active copies.
@@ -6443,6 +6463,138 @@ export default function App() {
   // ============================================================================
   // 8. STICKY MATTE FROSTED NAVBAR (TERKUNCI PER PERAN SETELAH LOGIN)
   // ============================================================================
+  const visibleWorkerNotifications =
+    authenticatedRole === 'worker'
+      ? workerNotifications.filter(
+          (notification) => notification.workerId === workerProfile.id
+        )
+      : [];
+
+  const renderWorkerNotificationBell = () => (
+    <div className="relative" ref={notifPanelRef}>
+      <button
+        type="button"
+        onClick={() => setNotifPanelOpen((open) => !open)}
+        aria-expanded={notifPanelOpen}
+        aria-haspopup="dialog"
+        aria-label={`Notifikasi (${visibleWorkerNotifications.length})`}
+        className="btn-pill-secondary relative w-9 h-9 sm:w-10 sm:h-10 p-0 inline-flex items-center justify-center"
+      >
+        <Bell className="w-4 h-4 text-accent-primary" />
+        {visibleWorkerNotifications.length > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold leading-[18px] text-center">
+            {visibleWorkerNotifications.length > 9
+              ? '9+'
+              : visibleWorkerNotifications.length}
+          </span>
+        )}
+      </button>
+
+      {notifPanelOpen && (
+        <div
+          role="dialog"
+          aria-label="Notifikasi pekerja"
+          className="absolute right-0 top-full mt-2 w-[min(24rem,calc(100vw-2rem))] max-h-[70vh] overflow-y-auto rounded-2xl border bg-white shadow-xl z-50"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <div
+            className="sticky top-0 bg-white flex items-center justify-between gap-2 px-4 py-3 border-b"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <strong className="text-sm text-[#091326]">Notifikasi</strong>
+            {visibleWorkerNotifications.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setWorkerNotifications((prev) =>
+                    prev.filter((n) => n.workerId !== workerProfile.id)
+                  )
+                }
+                className="text-[11px] font-semibold text-[#526382] hover:text-[#091326]"
+              >
+                Hapus semua
+              </button>
+            )}
+          </div>
+
+          {visibleWorkerNotifications.length === 0 ? (
+            <p className="px-4 py-6 text-xs text-center text-[#526382]">
+              Belum ada notifikasi.
+            </p>
+          ) : (
+            <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+              {visibleWorkerNotifications.map((notification) => {
+                const isRejected = notification.decision === 'Ditolak';
+                const isPayoutFailed = notification.type === 'PAYOUT_FAILED';
+                const isPayoutSuccess = notification.type === 'PAYOUT_SUCCESS';
+                const isDecision = notification.type === 'DECISION';
+                const accent =
+                  isRejected || isPayoutFailed
+                    ? 'border-red-500'
+                    : isDecision
+                    ? 'border-[#1D6FE8]'
+                    : 'border-emerald-500';
+                const titleColor =
+                  isRejected || isPayoutFailed
+                    ? 'text-red-700'
+                    : isDecision
+                    ? 'text-[#1D6FE8]'
+                    : isPayoutSuccess
+                    ? 'text-emerald-700'
+                    : 'text-emerald-800';
+                return (
+                  <li
+                    key={notification.id}
+                    className={`px-4 py-3 border-l-4 ${accent}`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <h3 className={`text-xs font-bold ${titleColor}`}>
+                        {notification.title || 'Dana upah diamankan di escrow'}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWorkerNotifications((prev) =>
+                            prev.filter((n) => n.id !== notification.id)
+                          )
+                        }
+                        className="shrink-0 text-[#526382] hover:text-[#091326]"
+                        aria-label="Hapus notifikasi"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] leading-relaxed">
+                      {notification.message}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] text-[#526382]">
+                        {notification.createdAt}
+                      </span>
+                      {isPayoutFailed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotifPanelOpen(false);
+                            openProfileEditor(2);
+                          }}
+                          className="btn-pill-primary px-3 py-1 text-[11px] inline-flex items-center gap-1"
+                        >
+                          <Wallet className="w-3 h-3" />
+                          <span>Perbarui Rekening &rarr;</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   const renderStickyNavbar = () => (
     <header
       className={`sticky-glass-nav initial-nav-drop fixed top-0 left-0 right-0 z-40 px-4 sm:px-8 ${
@@ -6548,6 +6700,7 @@ export default function App() {
         <div className="flex items-center gap-2">
           {authenticatedRole ? (
             <>
+              {authenticatedRole === 'worker' && renderWorkerNotificationBell()}
               <button
                 type="button"
                 onClick={() => openProfileEditor()}
@@ -9268,9 +9421,6 @@ export default function App() {
       ? jobs.find((j) => j.id === jobDetailModalId && j.status !== 'CLOSED') ||
         null
       : null;
-    const visibleWorkerNotifications = workerNotifications.filter(
-      (notification) => notification.workerId === workerProfile.id
-    );
     const alreadyAppliedModal = modalJob
       ? myApplications.some(
           (a) => a.jobId === modalJob.id && a.status !== 'Dibatalkan'
@@ -9363,81 +9513,6 @@ export default function App() {
               </button>
             </div>
           </div>
-
-          {visibleWorkerNotifications.length > 0 && (
-            <section
-              aria-label="Notifikasi pekerja"
-              className="space-y-3 mb-6"
-            >
-              {visibleWorkerNotifications.slice(0, 4).map((notification) => {
-                const isRejected = notification.decision === 'Ditolak';
-                const isPayoutFailed = notification.type === 'PAYOUT_FAILED';
-                const isPayoutSuccess = notification.type === 'PAYOUT_SUCCESS';
-                const isDecision = notification.type === 'DECISION';
-                return (
-                  <article
-                    key={notification.id}
-                    role="status"
-                    className={`harian-surface-card p-5 border-l-4 ${
-                      isRejected || isPayoutFailed
-                        ? 'border-red-500'
-                        : isDecision
-                        ? 'border-[#1D6FE8]'
-                        : 'border-emerald-500'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                      <h3
-                        className={`text-sm font-bold ${
-                          isRejected || isPayoutFailed
-                            ? 'text-red-700'
-                            : isDecision
-                            ? 'text-[#1D6FE8]'
-                            : isPayoutSuccess
-                            ? 'text-emerald-700'
-                            : 'text-emerald-800'
-                        }`}
-                      >
-                        {notification.title || 'Dana upah diamankan di escrow'}
-                      </h3>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-[#526382]">
-                          {notification.createdAt}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setWorkerNotifications((prev) =>
-                              prev.filter((n) => n.id !== notification.id)
-                            )
-                          }
-                          className="text-[11px] font-semibold text-[#526382] hover:text-[#091326]"
-                          aria-label="Tutup notifikasi"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-xs leading-relaxed">
-                      {notification.message}
-                    </p>
-                    {isPayoutFailed && (
-                      <div className="mt-2.5">
-                        <button
-                          type="button"
-                          onClick={() => openProfileEditor(2)}
-                          className="btn-pill-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1"
-                        >
-                          <Wallet className="w-3.5 h-3.5" />
-                          <span>Perbarui Rekening Bank &rarr;</span>
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </section>
-          )}
 
           {workerSubTab === 'explore' ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
