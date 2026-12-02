@@ -39,6 +39,13 @@ import {
   Copy,
   Bell
 } from 'lucide-react';
+import {
+  DEMO_WORKER_RATINGS,
+  createBlankHrdProfile,
+  createBlankWorkerProfile,
+  createSeedDoc
+} from './seedData.js';
+import { api, SYNCED_COLLECTIONS, diffCollection, snapshotOf } from './apiClient.js';
 
 // ============================================================================
 // 1. SINGLE-SOURCE CSS VARIABLES (:root) & GLOBAL 60FPS MATTE FROSTED GLASS STYLES
@@ -1011,123 +1018,13 @@ const HarianLogo = ({ size = 'md' }) => {
 // ============================================================================
 // 3. SPRINT 4 PERSISTENCE LAYER, FILE HELPERS, BANK VALIDATION & INITIAL DATA
 // ============================================================================
-const HARIAN_DB_STORAGE_KEY = 'harian_sprint4_db_v1';
 const HARIAN_SESSION_STORAGE_KEY = 'harian_sprint3_session_v1';
-const HARIAN_ACCOUNTS_STORAGE_KEY = 'harian_accounts_v1';
-// Bump when new dummy records are added: saved data then gets the missing seed records once.
-const HARIAN_SEED_VERSION = 3;
-
-// Akun terdaftar (US-01/US-02). Password disimpan sebagai hash SHA-256 dari "email:password".
-const DEMO_WORKER_ACCOUNT_ID = 'worker-demo-budi';
-const DEMO_HRD_ACCOUNT_ID = 'hrd-demo-karyamaju';
-const DEMO_HRD_COMPANY = 'PT Karya Maju';
-const DEMO_ACCOUNTS = [
-  {
-    id: DEMO_WORKER_ACCOUNT_ID,
-    email: 'budisantoso@gmail.com',
-    role: 'worker',
-    // harian123
-    passwordHash:
-      '5ce2c5f4a7d4d919c09bd1a931c5c24b6f6925e7bfa54301f17f23463bf7988e',
-    createdAt: 'Akun demo'
-  },
-  {
-    id: DEMO_HRD_ACCOUNT_ID,
-    email: 'hrd@karyamaju.co.id',
-    role: 'hrd',
-    // harian123
-    passwordHash:
-      'cce6c0f3681ccad5ee307a39c6cea2b9feb927e2802d7f96723955de0811e769',
-    createdAt: 'Akun demo'
-  },
-  {
-    id: 'hrd-demo-fastlogistics',
-    email: 'hrd@fastlogistics.id',
-    role: 'hrd',
-    // harian123
-    passwordHash:
-      '49e7117b0e254bd38b1673b2a7d41d7bcfc8fe017900bdec52a97651dd130eeb',
-    createdAt: 'Akun demo'
-  },
-  {
-    id: 'hrd-demo-hotelmulia',
-    email: 'hrd@hotelmulia.id',
-    role: 'hrd',
-    // harian123
-    passwordHash:
-      '92bee063927201d3f150404cd0e76719eae277347aaf7b2ef5f24bb575c8c497',
-    createdAt: 'Akun demo'
-  },
-  {
-    id: 'hrd-demo-restoranfgh',
-    email: 'hrd@restoranfgh.id',
-    role: 'hrd',
-    // harian123
-    passwordHash:
-      '7bf76c330d36f62791a2d7464c7e6f088619d41148f2e63146c3699a137767f9',
-    createdAt: 'Akun demo'
-  }
-];
-
-// Seed companies (other than PT Karya Maju) and the demo HRD account that owns their jobs.
-const DEMO_COMPANY_ACCOUNTS = [
-  {
-    accountId: 'hrd-demo-fastlogistics',
-    walletBalance: 12375000,
-    companyName: 'FastLogistics ID',
-    industry: 'Logistik & Gudang',
-    picContact: 'Andi Pratama (+62 811-1000-2001)',
-    location: 'Bekasi'
-  },
-  {
-    accountId: 'hrd-demo-hotelmulia',
-    walletBalance: 6300000,
-    companyName: 'Hotel Mulia Senayan',
-    industry: 'Perhotelan (Hotel)',
-    picContact: 'Sari Dewi (+62 811-1000-2002)',
-    location: 'Jakarta Pusat'
-  },
-  {
-    accountId: 'hrd-demo-restoranfgh',
-    walletBalance: 5000000,
-    companyName: 'Restoran FGH Sudirman',
-    industry: 'Restoran & F&B',
-    picContact: 'Yoga Saputra (+62 811-1000-2003)',
-    location: 'Jakarta Selatan'
-  }
-];
+// Old browser-only storage keys (before the Neon database); removed on load.
+const LEGACY_STORAGE_KEYS = ['harian_sprint4_db_v1', 'harian_accounts_v1'];
 
 const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
 const isValidEmailFormat = (email) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email));
-
-const hashPassword = async (email, password) => {
-  const data = new TextEncoder().encode(`${normalizeEmail(email)}:${password}`);
-  const digest = await window.crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-};
-
-const DEMO_ACCOUNT_IDS = new Set(DEMO_ACCOUNTS.map((acc) => acc.id));
-
-const loadPersistedAccounts = () => {
-  let stored = [];
-  if (typeof window !== 'undefined') {
-    try {
-      const parsed = JSON.parse(
-        window.localStorage.getItem(HARIAN_ACCOUNTS_STORAGE_KEY) || '[]'
-      );
-      if (Array.isArray(parsed)) stored = parsed;
-    } catch {
-      stored = [];
-    }
-  }
-  const missingDemo = DEMO_ACCOUNTS.filter(
-    (demo) => !stored.some((acc) => acc.id === demo.id)
-  );
-  return [...missingDemo, ...stored];
-};
 
 // Single source of job categories, shared by worker filters/preferences,
 // HRD job forms and the HRD "Bidang Industri" field so both sides match.
@@ -1140,15 +1037,6 @@ const JOB_CATEGORIES = [
 const getJobCategoryLabel = (value) =>
   JOB_CATEGORIES.find((c) => c.value === value)?.label || value || '-';
 const HRD_INDUSTRY_OPTIONS = JOB_CATEGORIES.map((c) => c.label);
-// Older saves stored free-text industries; map the known ones onto the list.
-const LEGACY_INDUSTRY_MAP = {
-  'Event & Logistik Terpadu': 'Event & Pameran',
-  'Logistik & Pergudangan': 'Logistik & Gudang',
-  Perhotelan: 'Perhotelan (Hotel)',
-  'Food & Beverage': 'Restoran & F&B'
-};
-const normalizeIndustry = (industry) =>
-  LEGACY_INDUSTRY_MAP[industry] || industry || '';
 const renderIndustryOptions = (current) => (
   <>
     <option value="">Pilih bidang industri</option>
@@ -1412,7 +1300,6 @@ const getHPlus2DateLabel = () => {
 const loadPersistedSession = () => {
   const fallback = {
     authenticatedRole: null,
-    accountId: null,
     activeView: 'landing',
     workerSubTab: 'explore',
     hrdSubTab: 'jobs',
@@ -1423,18 +1310,10 @@ const loadPersistedSession = () => {
     const raw = window.localStorage.getItem(HARIAN_SESSION_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
-    const accountId =
-      typeof parsed.accountId === 'string' &&
-      loadPersistedAccounts().some(
-        (acc) =>
-          acc.id === parsed.accountId && acc.role === parsed.authenticatedRole
-      )
-        ? parsed.accountId
-        : null;
-    // A session is only valid when it points at a registered account.
+    // Only a hint for restoring the last screen: who is signed in is decided by
+    // the server session cookie (see the bootstrap effect in App).
     const role =
-      accountId &&
-      (parsed.authenticatedRole === 'worker' || parsed.authenticatedRole === 'hrd')
+      parsed.authenticatedRole === 'worker' || parsed.authenticatedRole === 'hrd'
         ? parsed.authenticatedRole
         : null;
 
@@ -1469,7 +1348,6 @@ const loadPersistedSession = () => {
 
     return {
       authenticatedRole: role,
-      accountId: role ? accountId : null,
       activeView: view,
       workerSubTab,
       hrdSubTab,
@@ -1490,15 +1368,6 @@ const formatFileSize = (bytes) => {
   return `${(num / (1024 * 1024)).toFixed(2)} MB`;
 };
 
-const createSeedDoc = (id, docType, fileName, fileSize, mimeType = 'application/pdf') => ({
-  id,
-  docType,
-  fileName,
-  fileSize,
-  mimeType,
-  uploadedAt: 'Terverifikasi Sistem',
-  dataUrl: null
-});
 
 const buildGeneratedDocumentHtml = (doc, ownerName = 'Kandidat Harian') => {
   const safeOwner = String(ownerName || 'Kandidat Harian').replace(/[<>&"]/g, '');
@@ -1654,60 +1523,9 @@ const NativeModalDialog = ({
   );
 };
 
-const INITIAL_WORKER_PROFILE = {
-  id: 'worker-demo-budi',
-  fullName: 'Budi Santoso',
-  phone: '+62 812-3456-7890',
-  city: 'Bekasi, Jawa Barat',
-  bio: 'Pekerja harian cekatan dengan pengalaman operasional gudang, sortir paket logistik, dan pelayanan event dengan kehadiran tepat waktu.',
-  bankName: 'BCA',
-  accountNumber: '7410889210',
-  accountHolder: 'Budi Santoso',
-  bankAccount: 'BCA - 7410889210 (Budi Santoso)',
-  experiences: [
-    {
-      id: 'exp-1',
-      role: 'Delivery Driver & Warehouse Helper',
-      company: 'Speedy Deliveries Inc',
-      period: 'Jan 2025 - Des 2025',
-      description:
-        'Sortir paket logistik harian, pemindaian barcode, dan operasional gudang shift malam.'
-    }
-  ]
-};
 
-const INITIAL_HRD_PROFILE = {
-  companyName: 'PT Karya Maju',
-  industry: 'Event & Pameran',
-  picContact: 'Rina Wijaya (+62 811-2233-4455)',
-  location: 'Jakarta & Tangerang',
-  description:
-    'Instansi penyelenggara pameran nasional dan manajemen operasional gudang terpadu yang berkomitmen pada transparansi upah harian via Payment Gateway.',
-  paymentMethod: 'Virtual Account BCA (Escrow HarianPay)'
-};
 
-// Empty profiles for newly registered accounts (and the signed-out register form).
-const createBlankWorkerProfile = (id = '') => ({
-  id,
-  fullName: '',
-  phone: '',
-  city: '',
-  bio: '',
-  bankName: 'BCA',
-  accountNumber: '',
-  accountHolder: '',
-  bankAccount: '',
-  experiences: []
-});
 
-const createBlankHrdProfile = () => ({
-  companyName: '',
-  industry: '',
-  picContact: '',
-  location: '',
-  description: '',
-  paymentMethod: 'Virtual Account BCA (Escrow HarianPay)'
-});
 
 const getTodayIsoDate = () => {
   const now = new Date();
@@ -1730,864 +1548,8 @@ const formatWorkDateLabel = (isoDate) => {
   });
 };
 
-const INITIAL_JOBS = [
-  {
-    id: 'job-1',
-    title: 'Warehouse Packer (Night Shift)',
-    company: 'FastLogistics ID',
-    location: 'Bekasi',
-    rate: 175000,
-    workDate: '2026-11-28',
-    workTime: '22:00 - 06:00',
-    scheduleType: 'Night Shift',
-    category: 'Logistics & Warehouse',
-    quota: 15,
-    applicantsCount: 12,
-    escrowHeld: 2625000,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Budi Hartono (Supervisor Shift Malam)',
-    picPhone: '+62 812-8890-1122',
-    dresscode: 'Sepatu tertutup (safety shoes diutamakan), celana panjang rapi.',
-    description:
-      'Mencari tenaga packer harian cekatan untuk memenuhi lonjakan pesanan kampanye bulanan di gudang utama Bekasi. Melakukan pemindaian barcode dan pelabelan paket sesuai SOP.'
-  },
-  {
-    id: 'job-2',
-    title: 'SPG Event Pameran',
-    company: 'PT Karya Maju',
-    location: 'ICE BSD',
-    rate: 250000,
-    workDate: '2026-11-29',
-    workTime: '09:00 - 17:00',
-    scheduleType: 'Morning Shift',
-    category: 'Event Staff',
-    quota: 10,
-    applicantsCount: 8,
-    escrowHeld: 2500000,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Rina Wijaya (Event Coordinator)',
-    picPhone: '+62 811-9021-3344',
-    dresscode: 'Kemeja putih bersih, celana bahan rapi, sepatu kets bersih.',
-    description:
-      'Menyambut pengunjung booth pameran elektronik nasional, menjelaskan katalog promo produk, serta membantu registrasi pengunjung di aplikasi acara.'
-  },
-  {
-    id: 'job-3',
-    title: 'Banquet Waiter / Waitress',
-    company: 'Hotel Mulia Senayan',
-    location: 'Jakarta',
-    rate: 185000,
-    workDate: '2026-11-30',
-    workTime: '07:00 - 15:00',
-    scheduleType: 'Morning Shift',
-    category: 'Hospitality',
-    quota: 20,
-    applicantsCount: 9,
-    escrowHeld: 3700000,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Hendra Kusuma (Banquet Captain)',
-    picPhone: '+62 813-7788-9900',
-    dresscode: 'Kemeja putih lengan panjang, celana kain formal, pantofel.',
-    description:
-      'Melayani jamuan konferensi nasional di ballroom utama, menata table set-up standar perhotelan bintang lima, dan menjaga kerapihan area prasmanan.'
-  },
-  {
-    id: 'job-4',
-    title: 'Kitchen Helper Harian',
-    company: 'Restoran FGH Sudirman',
-    location: 'Jakarta',
-    rate: 150000,
-    workDate: '2026-12-01',
-    workTime: '10:00 - 18:00',
-    scheduleType: 'Morning Shift',
-    category: 'Food & Beverage',
-    quota: 8,
-    applicantsCount: 5,
-    escrowHeld: 0,
-    escrowStage: 'UNPAID',
-    status: 'OPEN',
-    picName: 'Chef Antonius',
-    picPhone: '+62 815-4433-2211',
-    dresscode: 'Kaos polos rapi, apron disediakan di lokasi, sepatu anti-slip.',
-    description:
-      'Membantu persiapan bahan masakan dapur utama, menjaga sanitasi peralatan masak, dan membantu pengemasan pesanan pesan-antar.'
-  },
-  {
-    id: 'job-5',
-    title: 'Crew Bongkar Muat Logistik',
-    company: 'PT Karya Maju',
-    location: 'Bekasi',
-    rate: 190000,
-    workDate: '2026-12-02',
-    workTime: '08:00 - 16:00',
-    scheduleType: 'Morning Shift',
-    category: 'Logistics & Warehouse',
-    quota: 12,
-    applicantsCount: 6,
-    escrowHeld: 2280000,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Darmawan Putra (Koordinator Gudang)',
-    picPhone: '+62 812-7700-8811',
-    dresscode: 'Kaos lengan pendek rapi, celana panjang kerja, sepatu tertutup.',
-    description:
-      'Membantu pemindahan palet barang masuk dari armada ekspedisi, pengecekan jumlah karton, serta penataan rak area staging.'
-  },
-  {
-    id: 'job-6',
-    title: 'Usher & Registrasi Seminar Nasional',
-    company: 'PT Karya Maju',
-    location: 'Jakarta',
-    rate: 220000,
-    workDate: '2026-12-03',
-    workTime: '07:30 - 15:30',
-    scheduleType: 'Morning Shift',
-    category: 'Event Staff',
-    quota: 8,
-    applicantsCount: 5,
-    escrowHeld: 1760000,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Rina Wijaya (Event Coordinator)',
-    picPhone: '+62 811-9021-3344',
-    dresscode: 'Blazer gelap atau kemeja putih formal, sepatu pantofel/flat rapi.',
-    description:
-      'Memandu tamu VIP dan peserta seminar menuju ruang auditorium, melakukan scan QR tiket masuk, dan membagikan seminar kit.'
-  },
-  {
-    id: 'job-7',
-    title: 'Kurir Sortir Promo Flash Sale (Arsip)',
-    company: 'FastLogistics ID',
-    location: 'Bekasi',
-    rate: 165000,
-    workDate: '2026-11-24',
-    workTime: '20:00 - 04:00',
-    scheduleType: 'Night Shift',
-    category: 'Logistics & Warehouse',
-    quota: 6,
-    applicantsCount: 6,
-    escrowHeld: 0,
-    escrowStage: 'REFUNDED_CLOSED',
-    status: 'CLOSED',
-    picName: 'Budi Hartono (Supervisor Shift Malam)',
-    picPhone: '+62 812-8890-1122',
-    dresscode: 'Sepatu tertutup dan rompi keselamatan disediakan di lokasi.',
-    description:
-      'Lowongan promo mingguan yang telah ditutup dan disembunyikan dari pencarian aktif pelamar (contoh status Ditutup untuk uji coba US-08).'
-  },
-  {
-    id: 'job-8',
-    title: 'Crew Booth Pameran Otomotif',
-    company: 'PT Karya Maju',
-    ownerId: 'hrd-demo-karyamaju',
-    location: 'ICE BSD',
-    rate: 230000,
-    workDate: '2026-12-05',
-    workTime: '09:00 - 18:00',
-    scheduleType: 'Morning Shift',
-    category: 'Event Staff',
-    quota: 6,
-    applicantsCount: 2,
-    escrowHeld: 1380000,
-    escrowDisbursed: 0,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Rina Wijaya (Event Manager)',
-    picPhone: '+62 811-2233-4455',
-    dresscode: 'Kemeja hitam rapi, celana panjang hitam, sepatu pantofel.',
-    description:
-      'Menjaga booth pameran otomotif, menyambut pengunjung, membagikan brosur, dan membantu demo produk bersama tim sales.'
-  },
-  {
-    id: 'job-9',
-    title: 'Petugas Ticketing & Gate Konser',
-    company: 'PT Karya Maju',
-    ownerId: 'hrd-demo-karyamaju',
-    location: 'Jakarta',
-    rate: 210000,
-    workDate: '2026-12-06',
-    workTime: '15:00 - 23:00',
-    scheduleType: 'Night Shift',
-    category: 'Event Staff',
-    quota: 10,
-    applicantsCount: 2,
-    escrowHeld: 0,
-    escrowDisbursed: 0,
-    escrowStage: 'UNPAID',
-    status: 'OPEN',
-    picName: 'Fikri Ananda (Koordinator Gate)',
-    picPhone: '+62 812-5544-3322',
-    dresscode: 'Kaos panitia disediakan, celana jeans gelap, sepatu sneakers.',
-    description:
-      'Memindai e-ticket pengunjung, mengatur antrean gate masuk, dan membantu pemeriksaan gelang akses area konser.'
-  },
-  {
-    id: 'job-10',
-    title: 'Helper Gudang Merchandise Event',
-    company: 'PT Karya Maju',
-    ownerId: 'hrd-demo-karyamaju',
-    location: 'Bekasi',
-    rate: 180000,
-    workDate: '2026-12-04',
-    workTime: '08:00 - 16:00',
-    scheduleType: 'Morning Shift',
-    category: 'Logistics & Warehouse',
-    quota: 5,
-    applicantsCount: 1,
-    escrowHeld: 900000,
-    escrowDisbursed: 0,
-    escrowStage: 'HELD',
-    status: 'OPEN',
-    picName: 'Darmawan Putra (Koordinator Gudang)',
-    picPhone: '+62 812-7700-8811',
-    dresscode: 'Kaos rapi, celana panjang kerja, sepatu tertutup.',
-    description:
-      'Menghitung stok merchandise event, packing paket goodie bag, dan menyiapkan pengiriman ke lokasi acara.'
-  },
-  {
-    id: 'job-11',
-    title: 'Crew Setup Dekorasi Gala Dinner (Selesai)',
-    company: 'PT Karya Maju',
-    ownerId: 'hrd-demo-karyamaju',
-    location: 'Jakarta',
-    rate: 200000,
-    workDate: '2026-11-22',
-    workTime: '10:00 - 18:00',
-    scheduleType: 'Morning Shift',
-    category: 'Event Staff',
-    quota: 2,
-    applicantsCount: 2,
-    escrowHeld: 0,
-    escrowDisbursed: 400000,
-    escrowStage: 'PAID_H2',
-    status: 'COMPLETED',
-    picName: 'Rina Wijaya (Event Manager)',
-    picPhone: '+62 811-2233-4455',
-    dresscode: 'Kaos hitam, celana panjang, sepatu tertutup.',
-    description:
-      'Lowongan yang sudah selesai dan gajinya sudah dicairkan (contoh untuk uji coba rating pekerja US-23).'
-  }
-];
 
-const INITIAL_APPLICATIONS = [
-  {
-    id: 'app-1',
-    jobId: 'job-1',
-    jobTitle: 'Warehouse Packer (Night Shift)',
-    company: 'FastLogistics ID',
-    rate: 175000,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 14:20 WIB',
-    documents: [
-      createSeedDoc('seed-app1-cv', 'CV', 'CV_Budi_Santoso_2026.pdf', 248000),
-      createSeedDoc('seed-app1-ktp', 'KTP', 'KTP_Budi_Santoso_Verified.jpg', 192000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'app-3',
-    jobId: 'job-6',
-    jobTitle: 'Usher & Registrasi Seminar Nasional',
-    company: 'PT Karya Maju',
-    rate: 220000,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 16:05 WIB',
-    documents: [
-      createSeedDoc('seed-app3-cv', 'CV', 'CV_Budi_Santoso_2026.pdf', 248000),
-      createSeedDoc('seed-app3-ktp', 'KTP', 'KTP_Budi_Santoso_Verified.jpg', 192000, 'image/jpeg'),
-      createSeedDoc('seed-app3-sk', 'Surat Pendukung', 'Sertifikat_Event_Budi.pdf', 184000)
-    ]
-  },
-  {
-    id: 'app-2',
-    jobId: 'job-4',
-    jobTitle: 'Kitchen Helper Harian',
-    company: 'Restoran FGH Sudirman',
-    rate: 150000,
-    status: 'Ditolak',
-    appliedAt: '2 Hari Lalu',
-    documents: [
-      createSeedDoc('seed-app2-cv', 'CV', 'CV_Budi_Santoso_2026.pdf', 248000),
-      createSeedDoc('seed-app2-ktp', 'KTP', 'KTP_Budi_Santoso_Verified.jpg', 192000, 'image/jpeg')
-    ]
-  }
-];
 
-const INITIAL_CANDIDATES = [
-  {
-    id: 'cand-1',
-    applicationId: 'app-1',
-    jobId: 'job-1',
-    name: 'Budi Santoso',
-    email: 'budisantoso@gmail.com',
-    phone: '+62 812-3456-7890',
-    city: 'Bekasi, Jawa Barat',
-    bankAccount: 'BCA - 7410889210 (Budi Santoso)',
-    roleTarget: 'Warehouse Packer (Night Shift)',
-    exp: 90,
-    avail: 92,
-    dist: 90,
-    doc: 100,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 14:20 WIB',
-    notes: 'Berpengalaman sortir paket & siap shift malam.',
-    documents: [
-      createSeedDoc('seed-c1-cv', 'CV', 'CV_Budi_Santoso_2026.pdf', 248000),
-      createSeedDoc('seed-c1-ktp', 'KTP', 'KTP_Budi_Santoso_Verified.jpg', 192000, 'image/jpeg'),
-      createSeedDoc('seed-c1-sk', 'Surat Pendukung', 'Paklaring_SpeedyDeliveries.pdf', 310000)
-    ]
-  },
-  {
-    id: 'cand-2',
-    applicationId: null,
-    jobId: 'job-1',
-    name: 'Gede Bagus Teguh Saka Phalguna',
-    email: 'gede.saka@gmail.com',
-    phone: '+62 813-9988-7766',
-    city: 'Bekasi Barat',
-    bankAccount: 'Mandiri - 1370009912345 (Gede Bagus Teguh)',
-    roleTarget: 'Warehouse Packer (Night Shift)',
-    exp: 89,
-    avail: 90,
-    dist: 86,
-    doc: 95,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 19:10 WIB',
-    notes: 'Dokumen KTP & CV lengkap, fisik prima dan siap shift malam.',
-    documents: [
-      createSeedDoc('seed-c2-cv', 'CV', 'CV_Gede_Bagus_Teguh.pdf', 276000),
-      createSeedDoc('seed-c2-ktp', 'KTP', 'KTP_Gede_Bagus.pdf', 164000)
-    ]
-  },
-  {
-    id: 'cand-5',
-    applicationId: null,
-    jobId: 'job-1',
-    name: 'Raka Pratama Wijaya',
-    email: 'raka.pratama@gmail.com',
-    phone: '+62 812-5544-3322',
-    city: 'Bekasi Timur',
-    bankAccount: '',
-    roleTarget: 'Warehouse Packer (Night Shift)',
-    exp: 87,
-    avail: 94,
-    dist: 92,
-    doc: 95,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 17:45 WIB',
-    notes: 'Berpengalaman scanner barcode gudang e-commerce (rekening pencairan belum dilengkapi).',
-    documents: [
-      createSeedDoc('seed-c5-cv', 'CV', 'CV_Raka_Pratama_Logistik.pdf', 231000),
-      createSeedDoc('seed-c5-ktp', 'KTP', 'KTP_Raka_Pratama.jpg', 175000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-6',
-    applicationId: null,
-    jobId: 'job-1',
-    name: 'Siti Rahmawati',
-    email: 'siti.rahmawati@gmail.com',
-    phone: '+62 856-9123-4411',
-    city: 'Tambun, Bekasi',
-    bankAccount: 'BRI - 0341010445566 (Siti Rahmawati)',
-    roleTarget: 'Warehouse Packer (Night Shift)',
-    exp: 91,
-    avail: 88,
-    dist: 89,
-    doc: 100,
-    status: 'Diterima',
-    appliedAt: '2 Hari Lalu',
-    notes: 'Kelengkapan dokumen sangat baik dan siap jadwal malam.',
-    documents: [
-      createSeedDoc('seed-c6-cv', 'CV', 'CV_Siti_Rahmawati.pdf', 214000),
-      createSeedDoc('seed-c6-ktp', 'KTP', 'KTP_Siti_Rahmawati.jpg', 168000, 'image/jpeg'),
-      createSeedDoc('seed-c6-sk', 'Surat Pendukung', 'Surat_Sehat_Siti.pdf', 142000)
-    ]
-  },
-  {
-    id: 'cand-3',
-    applicationId: null,
-    jobId: 'job-2',
-    name: 'Ida Bagus Ngurah Sanjaya',
-    email: 'ngurah.sanjaya@gmail.com',
-    phone: '+62 817-6655-4433',
-    city: 'BSD, Tangerang Selatan',
-    bankAccount: 'BNI - 0882314455 (Ida Bagus Ngurah)',
-    roleTarget: 'SPG Event Pameran',
-    exp: 84,
-    avail: 86,
-    dist: 82,
-    doc: 90,
-    status: 'Pending',
-    appliedAt: 'Kemarin, 11:05 WIB',
-    notes: 'Komunikatif, pernah bertugas di pameran ICE BSD.',
-    documents: [
-      createSeedDoc('seed-c3-cv', 'CV', 'CV_Ngurah_Sanjaya_Event.pdf', 312000),
-      createSeedDoc('seed-c3-ktp', 'KTP', 'KTP_Ngurah_Sanjaya.jpg', 205000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-7',
-    applicationId: null,
-    jobId: 'job-2',
-    name: 'Nadia Putri Kusuma',
-    email: 'nadia.kusuma@gmail.com',
-    phone: '+62 811-7890-2211',
-    city: 'Serpong, Tangerang',
-    bankAccount: 'BCA - 5271098876 (Nadia Putri Kusuma)',
-    roleTarget: 'SPG Event Pameran',
-    exp: 93,
-    avail: 95,
-    dist: 96,
-    doc: 100,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 09:30 WIB',
-    notes: 'Berpengalaman sebagai SPG pameran teknologi & fasih presentasi produk.',
-    documents: [
-      createSeedDoc('seed-c7-cv', 'CV', 'CV_Nadia_Putri_SPG.pdf', 298000),
-      createSeedDoc('seed-c7-ktp', 'KTP', 'KTP_Nadia_Putri.jpg', 182000, 'image/jpeg'),
-      createSeedDoc('seed-c7-sk', 'Surat Pendukung', 'Portofolio_Event_Nadia.pdf', 415000)
-    ]
-  },
-  {
-    id: 'cand-8',
-    applicationId: null,
-    jobId: 'job-2',
-    name: 'Aulia Azzahra',
-    email: 'aulia.azzahra@gmail.com',
-    phone: '+62 818-4411-9090',
-    city: 'Bintaro, Tangerang Selatan',
-    bankAccount: 'GoPay - 081844119090 (Aulia Azzahra)',
-    roleTarget: 'SPG Event Pameran',
-    exp: 88,
-    avail: 91,
-    dist: 90,
-    doc: 95,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 13:20 WIB',
-    notes: 'Ramah, rapi, dan siap bertugas penuh di booth ICE BSD.',
-    documents: [
-      createSeedDoc('seed-c8-cv', 'CV', 'CV_Aulia_Azzahra.pdf', 260000),
-      createSeedDoc('seed-c8-ktp', 'KTP', 'KTP_Aulia_Azzahra.pdf', 171000)
-    ]
-  },
-  {
-    id: 'cand-9',
-    applicationId: null,
-    jobId: 'job-2',
-    name: 'Fajar Nugroho',
-    email: 'fajar.nugroho@gmail.com',
-    phone: '+62 852-3311-7788',
-    city: 'Depok, Jawa Barat',
-    bankAccount: 'DANA - 085233117788 (Fajar Nugroho)',
-    roleTarget: 'SPG Event Pameran',
-    exp: 68,
-    avail: 70,
-    dist: 65,
-    doc: 80,
-    status: 'Ditolak',
-    appliedAt: '2 Hari Lalu',
-    notes: 'Jadwal tidak sesuai shift penuh pameran.',
-    documents: [
-      createSeedDoc('seed-c9-cv', 'CV', 'CV_Fajar_Nugroho.pdf', 198000)
-    ]
-  },
-  {
-    id: 'cand-4',
-    applicationId: null,
-    jobId: 'job-3',
-    name: 'Dwito Fajar Septianto',
-    email: 'dwito.fajar@gmail.com',
-    phone: '+62 857-2211-3399',
-    city: 'Jakarta Pusat',
-    bankAccount: 'Mandiri - 122000881234 (Dwito Fajar)',
-    roleTarget: 'Banquet Waiter / Waitress',
-    exp: 78,
-    avail: 82,
-    dist: 79,
-    doc: 88,
-    status: 'Pending',
-    appliedAt: '2 Hari Lalu',
-    notes: 'Memiliki pengalaman table service perhotelan.',
-    documents: [
-      createSeedDoc('seed-c4-cv', 'CV', 'CV_Dwito_Fajar_Hospitality.pdf', 229000),
-      createSeedDoc('seed-c4-ktp', 'KTP', 'KTP_Dwito_Fajar.pdf', 178000)
-    ]
-  },
-  {
-    id: 'cand-10',
-    applicationId: null,
-    jobId: 'job-3',
-    name: 'Dimas Arya Saputra',
-    email: 'dimas.arya@gmail.com',
-    phone: '+62 813-4567-8899',
-    city: 'Jakarta Selatan',
-    bankAccount: 'BCA - 6080112233 (Dimas Arya Saputra)',
-    roleTarget: 'Banquet Waiter / Waitress',
-    exp: 90,
-    avail: 89,
-    dist: 93,
-    doc: 95,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 15:40 WIB',
-    notes: 'Lulusan perhotelan, menguasai standar fine dining & banquet.',
-    documents: [
-      createSeedDoc('seed-c10-cv', 'CV', 'CV_Dimas_Arya_Banquet.pdf', 284000),
-      createSeedDoc('seed-c10-ktp', 'KTP', 'KTP_Dimas_Arya.jpg', 190000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-11',
-    applicationId: 'app-3',
-    jobId: 'job-6',
-    name: 'Budi Santoso',
-    email: 'budisantoso@gmail.com',
-    phone: '+62 812-3456-7890',
-    city: 'Bekasi, Jawa Barat',
-    bankAccount: 'BCA - 7410889210 (Budi Santoso)',
-    roleTarget: 'Usher & Registrasi Seminar Nasional',
-    exp: 90,
-    avail: 94,
-    dist: 88,
-    doc: 100,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 16:05 WIB',
-    notes: 'Kandidat diterima untuk posisi usher registrasi seminar nasional.',
-    documents: [
-      createSeedDoc('seed-c11-cv', 'CV', 'CV_Budi_Santoso_2026.pdf', 248000),
-      createSeedDoc('seed-c11-ktp', 'KTP', 'KTP_Budi_Santoso_Verified.jpg', 192000, 'image/jpeg'),
-      createSeedDoc('seed-c11-sk', 'Surat Pendukung', 'Sertifikat_Event_Budi.pdf', 184000)
-    ]
-  },
-  {
-    id: 'cand-12',
-    applicationId: 'app-2',
-    jobId: 'job-4',
-    name: 'Budi Santoso',
-    email: 'budisantoso@gmail.com',
-    phone: '+62 812-3456-7890',
-    city: 'Bekasi, Jawa Barat',
-    bankAccount: 'BCA - 7410889210 (Budi Santoso)',
-    roleTarget: 'Kitchen Helper Harian',
-    exp: 90,
-    avail: 80,
-    dist: 75,
-    doc: 95,
-    status: 'Ditolak',
-    appliedAt: '2 Hari Lalu',
-    notes: 'Kuota shift dapur pada jadwal tersebut sudah terisi kandidat lain.',
-    documents: [
-      createSeedDoc('seed-c12-cv', 'CV', 'CV_Budi_Santoso_2026.pdf', 248000),
-      createSeedDoc('seed-c12-ktp', 'KTP', 'KTP_Budi_Santoso_Verified.jpg', 192000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-13',
-    applicationId: null,
-    jobId: 'job-4',
-    name: 'Rina Marlina',
-    email: 'rina.marlina@gmail.com',
-    phone: '+62 813-2211-7788',
-    city: 'Jakarta Selatan',
-    bankAccount: 'Mandiri - 1270011223344 (Rina Marlina)',
-    roleTarget: 'Kitchen Helper Harian',
-    exp: 88,
-    avail: 92,
-    dist: 95,
-    doc: 100,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 08:40 WIB',
-    notes: 'Berpengalaman sebagai helper dapur katering dan restoran cepat saji.',
-    documents: [
-      createSeedDoc('seed-c13-cv', 'CV', 'CV_Rina_Marlina_Dapur.pdf', 231000),
-      createSeedDoc('seed-c13-ktp', 'KTP', 'KTP_Rina_Marlina.jpg', 186000, 'image/jpeg'),
-      createSeedDoc('seed-c13-sk', 'Surat Pendukung', 'Sertifikat_Food_Handler_Rina.pdf', 172000)
-    ]
-  },
-  {
-    id: 'cand-14',
-    applicationId: null,
-    jobId: 'job-4',
-    name: 'Agus Salim',
-    email: 'agus.salim@gmail.com',
-    phone: '+62 857-6600-1122',
-    city: 'Jakarta Pusat',
-    bankAccount: 'BRI - 002101000123456 (Agus Salim)',
-    roleTarget: 'Kitchen Helper Harian',
-    exp: 76,
-    avail: 85,
-    dist: 90,
-    doc: 95,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 09:15 WIB',
-    notes: 'Pernah bekerja sebagai steward dan pencuci piring di restoran hotel.',
-    documents: [
-      createSeedDoc('seed-c14-cv', 'CV', 'CV_Agus_Salim.pdf', 205000),
-      createSeedDoc('seed-c14-ktp', 'KTP', 'KTP_Agus_Salim.jpg', 179000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-15',
-    applicationId: null,
-    jobId: 'job-3',
-    name: 'Putri Ayu Lestari',
-    email: 'putri.ayu@gmail.com',
-    phone: '+62 812-7788-9900',
-    city: 'Jakarta Selatan',
-    bankAccount: 'BNI - 0987654321 (Putri Ayu Lestari)',
-    roleTarget: 'Banquet Waiter / Waitress',
-    exp: 92,
-    avail: 90,
-    dist: 92,
-    doc: 100,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 11:30 WIB',
-    notes: 'Pengalaman banquet di dua hotel bintang lima, siap shift penuh.',
-    documents: [
-      createSeedDoc('seed-c15-cv', 'CV', 'CV_Putri_Ayu_Banquet.pdf', 262000),
-      createSeedDoc('seed-c15-ktp', 'KTP', 'KTP_Putri_Ayu.jpg', 188000, 'image/jpeg'),
-      createSeedDoc('seed-c15-sk', 'Surat Pendukung', 'Sertifikat_Banquet_Putri.pdf', 191000)
-    ]
-  },
-  {
-    id: 'cand-16',
-    applicationId: null,
-    jobId: 'job-5',
-    name: 'Hendra Kurniawan',
-    email: 'hendra.kurniawan@gmail.com',
-    phone: '+62 813-4455-6677',
-    city: 'Bekasi, Jawa Barat',
-    bankAccount: 'BCA - 5512340987 (Hendra Kurniawan)',
-    roleTarget: 'Crew Bongkar Muat Logistik',
-    exp: 86,
-    avail: 88,
-    dist: 94,
-    doc: 95,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 07:50 WIB',
-    notes: 'Pengalaman bongkar muat di gudang ekspedisi selama 2 tahun.',
-    documents: [
-      createSeedDoc('seed-c16-cv', 'CV', 'CV_Hendra_Kurniawan.pdf', 248000),
-      createSeedDoc('seed-c16-ktp', 'KTP', 'KTP_Hendra_Kurniawan.jpg', 202000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-17',
-    applicationId: null,
-    jobId: 'job-5',
-    name: 'Yusuf Maulana',
-    email: 'yusuf.maulana@gmail.com',
-    phone: '+62 821-9988-1122',
-    city: 'Cikarang, Bekasi',
-    bankAccount: 'BRI - 004501002233445 (Yusuf Maulana)',
-    roleTarget: 'Crew Bongkar Muat Logistik',
-    exp: 90,
-    avail: 92,
-    dist: 90,
-    doc: 100,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 08:20 WIB',
-    notes: 'Terbiasa operasional hand pallet dan penataan rak gudang.',
-    documents: [
-      createSeedDoc('seed-c17-cv', 'CV', 'CV_Yusuf_Maulana.pdf', 251000),
-      createSeedDoc('seed-c17-ktp', 'KTP', 'KTP_Yusuf_Maulana.jpg', 204000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-18',
-    applicationId: null,
-    jobId: 'job-5',
-    name: 'Bayu Setiawan',
-    email: 'bayu.setiawan@gmail.com',
-    phone: '+62 838-1122-3344',
-    city: 'Bekasi Timur',
-    bankAccount: '',
-    roleTarget: 'Crew Bongkar Muat Logistik',
-    exp: 72,
-    avail: 80,
-    dist: 92,
-    doc: 90,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 10:05 WIB',
-    notes: 'Fresh graduate SMK logistik, fisik prima dan siap shift pagi.',
-    documents: [
-      createSeedDoc('seed-c18-cv', 'CV', 'CV_Bayu_Setiawan.pdf', 254000),
-      createSeedDoc('seed-c18-ktp', 'KTP', 'KTP_Bayu_Setiawan.jpg', 206000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-19',
-    applicationId: null,
-    jobId: 'job-8',
-    name: 'Melati Anggraini',
-    email: 'melati.anggraini@gmail.com',
-    phone: '+62 812-6677-8899',
-    city: 'BSD, Tangerang Selatan',
-    bankAccount: 'Mandiri - 1560099887766 (Melati Anggraini)',
-    roleTarget: 'Crew Booth Pameran Otomotif',
-    exp: 88,
-    avail: 86,
-    dist: 95,
-    doc: 100,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 11:10 WIB',
-    notes: 'Pernah menjadi brand ambassador di pameran otomotif GIIAS.',
-    documents: [
-      createSeedDoc('seed-c19-cv', 'CV', 'CV_Melati_Anggraini.pdf', 257000),
-      createSeedDoc('seed-c19-ktp', 'KTP', 'KTP_Melati_Anggraini.jpg', 208000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-20',
-    applicationId: null,
-    jobId: 'job-8',
-    name: 'Kevin Wijaya',
-    email: 'kevin.wijaya@gmail.com',
-    phone: '+62 878-3344-5566',
-    city: 'Serpong, Tangerang',
-    bankAccount: 'BCA - 6011223344 (Kevin Wijaya)',
-    roleTarget: 'Crew Booth Pameran Otomotif',
-    exp: 84,
-    avail: 90,
-    dist: 92,
-    doc: 95,
-    status: 'Diterima',
-    appliedAt: 'Kemarin, 13:45 WIB',
-    notes: 'Fasih bahasa Inggris, berpengalaman demo produk di booth.',
-    documents: [
-      createSeedDoc('seed-c20-cv', 'CV', 'CV_Kevin_Wijaya.pdf', 260000),
-      createSeedDoc('seed-c20-ktp', 'KTP', 'KTP_Kevin_Wijaya.jpg', 210000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-21',
-    applicationId: null,
-    jobId: 'job-9',
-    name: 'Sinta Dewi Lestari',
-    email: 'sinta.dewi@gmail.com',
-    phone: '+62 813-7788-2211',
-    city: 'Jakarta Timur',
-    bankAccount: 'BNI - 0765432198 (Sinta Dewi Lestari)',
-    roleTarget: 'Petugas Ticketing & Gate Konser',
-    exp: 80,
-    avail: 88,
-    dist: 86,
-    doc: 95,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 12:30 WIB',
-    notes: 'Berpengalaman ticketing di beberapa konser musik di GBK.',
-    documents: [
-      createSeedDoc('seed-c21-cv', 'CV', 'CV_Sinta_Dewi_Lestari.pdf', 263000),
-      createSeedDoc('seed-c21-ktp', 'KTP', 'KTP_Sinta_Dewi_Lestari.jpg', 212000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-22',
-    applicationId: null,
-    jobId: 'job-9',
-    name: 'Rizky Ramadhan',
-    email: 'rizky.ramadhan@gmail.com',
-    phone: '+62 857-2233-6644',
-    city: 'Depok, Jawa Barat',
-    bankAccount: 'BCA - 7023344556 (Rizky Ramadhan)',
-    roleTarget: 'Petugas Ticketing & Gate Konser',
-    exp: 74,
-    avail: 90,
-    dist: 80,
-    doc: 90,
-    status: 'Pending',
-    appliedAt: 'Hari ini, 13:05 WIB',
-    notes: 'Pernah menjadi crowd control di festival musik tahunan.',
-    documents: [
-      createSeedDoc('seed-c22-cv', 'CV', 'CV_Rizky_Ramadhan.pdf', 266000),
-      createSeedDoc('seed-c22-ktp', 'KTP', 'KTP_Rizky_Ramadhan.jpg', 214000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-23',
-    applicationId: null,
-    jobId: 'job-10',
-    name: 'Taufik Hidayat',
-    email: 'taufik.hidayat@gmail.com',
-    phone: '+62 819-4455-7788',
-    city: 'Bekasi Barat',
-    bankAccount: 'BRI - 003301004455667 (Taufik Hidayat)',
-    roleTarget: 'Helper Gudang Merchandise Event',
-    exp: 82,
-    avail: 86,
-    dist: 94,
-    doc: 95,
-    status: 'Pending',
-    appliedAt: 'Kemarin, 15:20 WIB',
-    notes: 'Terbiasa stock opname dan packing paket e-commerce.',
-    documents: [
-      createSeedDoc('seed-c23-cv', 'CV', 'CV_Taufik_Hidayat.pdf', 269000),
-      createSeedDoc('seed-c23-ktp', 'KTP', 'KTP_Taufik_Hidayat.jpg', 216000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-24',
-    applicationId: null,
-    jobId: 'job-11',
-    name: 'Larasati Putri',
-    email: 'larasati.putri@gmail.com',
-    phone: '+62 812-9900-1133',
-    city: 'Jakarta Selatan',
-    bankAccount: 'BCA - 8123456789 (Larasati Putri)',
-    roleTarget: 'Crew Setup Dekorasi Gala Dinner (Selesai)',
-    exp: 88,
-    avail: 90,
-    dist: 92,
-    doc: 100,
-    status: 'Gaji Cair H+2',
-    appliedAt: '20 Nov 2026, 09:10 WIB',
-    notes: 'Rapi dan teliti dalam menata dekorasi meja gala dinner.',
-    payoutStatus: 'DISBURSED_H2',
-    payoutReleasedAt: '22 Nov 2026, 19:00 WIB',
-    payoutEstimatedDate: '24 Nov 2026',
-    payoutBankAccount: 'BCA - 8123456789 (Larasati Putri)',
-    payoutGrossAmount: 200000,
-    payoutFeeAmount: 20000,
-    payoutNetAmount: 180000,
-    payoutFailureReason: '',
-    documents: [
-      createSeedDoc('seed-c24-cv', 'CV', 'CV_Larasati_Putri.pdf', 272000),
-      createSeedDoc('seed-c24-ktp', 'KTP', 'KTP_Larasati_Putri.jpg', 218000, 'image/jpeg')
-    ]
-  },
-  {
-    id: 'cand-25',
-    applicationId: null,
-    jobId: 'job-11',
-    name: 'Andre Gunawan',
-    email: 'andre.gunawan@gmail.com',
-    phone: '+62 821-6655-4433',
-    city: 'Jakarta Pusat',
-    bankAccount: 'Mandiri - 1270099001122 (Andre Gunawan)',
-    roleTarget: 'Crew Setup Dekorasi Gala Dinner (Selesai)',
-    exp: 85,
-    avail: 88,
-    dist: 90,
-    doc: 95,
-    status: 'Gaji Cair H+2',
-    appliedAt: '20 Nov 2026, 10:25 WIB',
-    notes: 'Cekatan memasang rigging dekorasi dan backdrop panggung.',
-    payoutStatus: 'DISBURSED_H2',
-    payoutReleasedAt: '22 Nov 2026, 19:00 WIB',
-    payoutEstimatedDate: '24 Nov 2026',
-    payoutBankAccount: 'Mandiri - 1270099001122 (Andre Gunawan)',
-    payoutGrossAmount: 200000,
-    payoutFeeAmount: 20000,
-    payoutNetAmount: 180000,
-    payoutFailureReason: '',
-    documents: [
-      createSeedDoc('seed-c25-cv', 'CV', 'CV_Andre_Gunawan.pdf', 275000),
-      createSeedDoc('seed-c25-ktp', 'KTP', 'KTP_Andre_Gunawan.jpg', 220000, 'image/jpeg')
-    ]
-  }
-];
 
 const WORKER_RATING_CRITERIA = [
   { key: 'punctuality', label: 'Ketepatan waktu' },
@@ -2596,173 +1558,7 @@ const WORKER_RATING_CRITERIA = [
   { key: 'professionalism', label: 'Profesionalisme' }
 ];
 
-// Fictional values for the HRD demo; edit this map to change the displayed ratings.
-const DEMO_WORKER_RATINGS = {
-  'worker-demo-budi': {
-    punctuality: 4.8,
-    completion: 4.9,
-    communication: 4.6,
-    professionalism: 4.8,
-    reviewCount: 5
-  },
-  'worker-cand-2': {
-    punctuality: 4.5,
-    completion: 4.7,
-    communication: 4.6,
-    professionalism: 4.8,
-    reviewCount: 4
-  },
-  'worker-cand-5': {
-    punctuality: 4.3,
-    completion: 4.6,
-    communication: 4.2,
-    professionalism: 4.5,
-    reviewCount: 3
-  },
-  'worker-cand-6': {
-    punctuality: 4.9,
-    completion: 5,
-    communication: 4.8,
-    professionalism: 4.9,
-    reviewCount: 6
-  },
-  'worker-cand-3': {
-    punctuality: 4.2,
-    completion: 4.3,
-    communication: 4.5,
-    professionalism: 4.4,
-    reviewCount: 2
-  },
-  'worker-cand-7': {
-    punctuality: 4.8,
-    completion: 4.9,
-    communication: 4.9,
-    professionalism: 5,
-    reviewCount: 5
-  },
-  'worker-cand-8': {
-    punctuality: 4.6,
-    completion: 4.8,
-    communication: 4.9,
-    professionalism: 4.7,
-    reviewCount: 4
-  },
-  'worker-cand-9': {
-    punctuality: 4,
-    completion: 4.2,
-    communication: 4.1,
-    professionalism: 4.3,
-    reviewCount: 2
-  },
-  'worker-cand-4': {
-    punctuality: 4.4,
-    completion: 4.5,
-    communication: 4.3,
-    professionalism: 4.6,
-    reviewCount: 3
-  },
-  'worker-cand-10': {
-    punctuality: 4.1,
-    completion: 4,
-    communication: 4.4,
-    professionalism: 4.2,
-    reviewCount: 2
-  }
-};
 
-Object.assign(DEMO_WORKER_RATINGS, {
-  'worker-cand-13': {
-    punctuality: 4.7,
-    completion: 4.6,
-    communication: 4.5,
-    professionalism: 4.6,
-    reviewCount: 4
-  },
-  'worker-cand-14': {
-    punctuality: 4.1,
-    completion: 4.3,
-    communication: 4,
-    professionalism: 4.2,
-    reviewCount: 2
-  },
-  'worker-cand-15': {
-    punctuality: 4.9,
-    completion: 4.8,
-    communication: 4.9,
-    professionalism: 4.9,
-    reviewCount: 7
-  },
-  'worker-cand-16': {
-    punctuality: 4.5,
-    completion: 4.6,
-    communication: 4.3,
-    professionalism: 4.4,
-    reviewCount: 3
-  },
-  'worker-cand-17': {
-    punctuality: 4.8,
-    completion: 4.7,
-    communication: 4.6,
-    professionalism: 4.8,
-    reviewCount: 6
-  },
-  'worker-cand-18': {
-    punctuality: 4.0,
-    completion: 4.2,
-    communication: 4.1,
-    professionalism: 4.0,
-    reviewCount: 1
-  },
-  'worker-cand-19': {
-    punctuality: 4.6,
-    completion: 4.5,
-    communication: 4.9,
-    professionalism: 4.7,
-    reviewCount: 5
-  },
-  'worker-cand-20': {
-    punctuality: 4.5,
-    completion: 4.6,
-    communication: 4.8,
-    professionalism: 4.6,
-    reviewCount: 4
-  },
-  'worker-cand-21': {
-    punctuality: 4.4,
-    completion: 4.5,
-    communication: 4.6,
-    professionalism: 4.5,
-    reviewCount: 3
-  },
-  'worker-cand-22': {
-    punctuality: 4.2,
-    completion: 4.1,
-    communication: 4.3,
-    professionalism: 4.2,
-    reviewCount: 2
-  },
-  'worker-cand-23': {
-    punctuality: 4.3,
-    completion: 4.5,
-    communication: 4.2,
-    professionalism: 4.4,
-    reviewCount: 2
-  },
-  'worker-cand-24': {
-    punctuality: 4.6,
-    completion: 4.7,
-    communication: 4.5,
-    professionalism: 4.7,
-    reviewCount: 4
-  },
-  'worker-cand-25': {
-    punctuality: 4.4,
-    completion: 4.5,
-    communication: 4.4,
-    professionalism: 4.6,
-    reviewCount: 3
-  }
-});
 
 const DEFAULT_DEMO_WORKER_RATING = {
   punctuality: 4.4,
@@ -2988,513 +1784,9 @@ const StarRatingInput = ({ label, value, onChange }) => (
   </div>
 );
 
-const INITIAL_TRANSACTIONS = [
-  {
-    id: 'tx-1',
-    invoiceId: 'INV-HPY-2026-0891',
-    type: 'TOP_UP',
-    title: 'Top-Up Saldo Escrow Korporat Awal',
-    method: 'Virtual Account BCA (Escrow HarianPay)',
-    amount: 35000000,
-    status: 'Lunas',
-    createdAt: '19 Nov 2026, 09:00 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-2',
-    invoiceId: 'INV-HPY-2026-0914',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: SPG Event Pameran (10 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 2500000,
-    status: 'Lunas',
-    createdAt: '20 Nov 2026, 10:15 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-4',
-    invoiceId: 'INV-HPY-2026-0928',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Crew Bongkar Muat Logistik (12 Kuota)',
-    method: 'QRIS Korporat Instan',
-    amount: 2280000,
-    status: 'Lunas',
-    createdAt: '21 Nov 2026, 13:45 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-6',
-    invoiceId: 'INV-HPY-2026-0941',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Usher & Registrasi Seminar Nasional (8 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 1760000,
-    status: 'Lunas',
-    createdAt: '22 Nov 2026, 09:20 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-7',
-    invoiceId: 'INV-HPY-2026-0897',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Crew Setup Dekorasi Gala Dinner (2 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 400000,
-    status: 'Lunas',
-    createdAt: '19 Nov 2026, 15:00 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-8',
-    invoiceId: 'INV-HPY-2026-0931',
-    type: 'PAYOUT_H2',
-    title: 'Transfer Gaji Otomatis H+2: Larasati Putri (Crew Setup Dekorasi Gala Dinner (Selesai))',
-    method: 'BCA - 8123456789 (Larasati Putri)',
-    amount: 180000,
-    status: 'Diproses Cair H+2',
-    createdAt: '22 Nov 2026, 19:00 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-9',
-    invoiceId: 'INV-HPY-2026-0932',
-    type: 'PAYOUT_H2',
-    title: 'Transfer Gaji Otomatis H+2: Andre Gunawan (Crew Setup Dekorasi Gala Dinner (Selesai))',
-    method: 'Mandiri - 1270099001122 (Andre Gunawan)',
-    amount: 180000,
-    status: 'Diproses Cair H+2',
-    createdAt: '22 Nov 2026, 19:00 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-10',
-    invoiceId: 'INV-HPY-2026-0955',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Crew Booth Pameran Otomotif (6 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 1380000,
-    status: 'Lunas',
-    createdAt: '23 Nov 2026, 10:45 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-11',
-    invoiceId: 'INV-HPY-2026-0958',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Helper Gudang Merchandise Event (5 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 900000,
-    status: 'Lunas',
-    createdAt: '23 Nov 2026, 11:30 WIB',
-    ownerId: 'hrd-demo-karyamaju'
-  },
-  {
-    id: 'tx-5',
-    invoiceId: 'INV-HPY-2026-0935',
-    type: 'ESCROW_REFUND',
-    title: 'Pengembalian Dana Escrow (Lowongan Ditutup): Kurir Sortir Promo Flash Sale',
-    method: 'Saldo HarianPay Korporat',
-    amount: 990000,
-    status: 'Dikembalikan',
-    createdAt: '21 Nov 2026, 19:10 WIB',
-    ownerId: 'hrd-demo-fastlogistics'
-  },
-  {
-    id: 'tx-fl-1',
-    invoiceId: 'INV-HPY-2026-0870',
-    type: 'TOP_UP',
-    title: 'Top-Up Saldo Escrow Korporat Awal',
-    method: 'Virtual Account Mandiri (Escrow HarianPay)',
-    amount: 15000000,
-    status: 'Lunas',
-    createdAt: '18 Nov 2026, 08:30 WIB',
-    ownerId: 'hrd-demo-fastlogistics'
-  },
-  {
-    id: 'tx-fl-2',
-    invoiceId: 'INV-HPY-2026-0902',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Warehouse Packer (Night Shift) (15 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 2625000,
-    status: 'Lunas',
-    createdAt: '20 Nov 2026, 08:05 WIB',
-    ownerId: 'hrd-demo-fastlogistics'
-  },
-  {
-    id: 'tx-hm-1',
-    invoiceId: 'INV-HPY-2026-0877',
-    type: 'TOP_UP',
-    title: 'Top-Up Saldo Escrow Korporat Awal',
-    method: 'Virtual Account BCA (Escrow HarianPay)',
-    amount: 10000000,
-    status: 'Lunas',
-    createdAt: '18 Nov 2026, 14:00 WIB',
-    ownerId: 'hrd-demo-hotelmulia'
-  },
-  {
-    id: 'tx-hm-2',
-    invoiceId: 'INV-HPY-2026-0919',
-    type: 'ESCROW_LOCK',
-    title: 'Tagihan Lowongan Lunas: Banquet Waiter / Waitress (20 Kuota)',
-    method: 'Saldo HarianPay Korporat',
-    amount: 3700000,
-    status: 'Lunas',
-    createdAt: '20 Nov 2026, 16:40 WIB',
-    ownerId: 'hrd-demo-hotelmulia'
-  },
-  {
-    id: 'tx-rf-1',
-    invoiceId: 'INV-HPY-2026-0950',
-    type: 'TOP_UP',
-    title: 'Top-Up Saldo Escrow Korporat Awal',
-    method: 'QRIS Korporat Instan',
-    amount: 5000000,
-    status: 'Lunas',
-    createdAt: '23 Nov 2026, 10:10 WIB',
-    ownerId: 'hrd-demo-restoranfgh'
-  }
-];
 
-// Starter notifications so every demo account has something to look at.
-const INITIAL_HRD_NOTIFICATIONS = [
-  {
-    id: 'hrd-notif-seed-5',
-    ownerId: 'hrd-demo-karyamaju',
-    jobId: 'job-8',
-    jobTitle: 'Crew Booth Pameran Otomotif',
-    applicantName: 'Melati Anggraini',
-    createdAt: 'Hari ini, 11:10 WIB',
-    message:
-      'Pelamar baru "Melati Anggraini" mengajukan lamaran untuk lowongan "Crew Booth Pameran Otomotif" dengan 2 berkas persyaratan.'
-  },
-  {
-    id: 'hrd-notif-seed-1',
-    ownerId: 'hrd-demo-karyamaju',
-    jobId: 'job-2',
-    jobTitle: 'SPG Event Pameran',
-    applicantName: 'Nadia Putri Kusuma',
-    createdAt: 'Kemarin, 09:30 WIB',
-    message:
-      'Pelamar baru "Nadia Putri Kusuma" mengajukan lamaran untuk lowongan "SPG Event Pameran" dengan 3 berkas persyaratan.'
-  },
-  {
-    id: 'hrd-notif-seed-2',
-    ownerId: 'hrd-demo-restoranfgh',
-    jobId: 'job-4',
-    jobTitle: 'Kitchen Helper Harian',
-    applicantName: 'Rina Marlina',
-    createdAt: 'Hari ini, 08:40 WIB',
-    message:
-      'Pelamar baru "Rina Marlina" mengajukan lamaran untuk lowongan "Kitchen Helper Harian" dengan 3 berkas persyaratan.'
-  },
-  {
-    id: 'hrd-notif-seed-3',
-    ownerId: 'hrd-demo-restoranfgh',
-    jobId: 'job-4',
-    jobTitle: 'Kitchen Helper Harian',
-    applicantName: 'Agus Salim',
-    createdAt: 'Hari ini, 09:15 WIB',
-    message:
-      'Pelamar baru "Agus Salim" mengajukan lamaran untuk lowongan "Kitchen Helper Harian" dengan 2 berkas persyaratan.'
-  },
-  {
-    id: 'hrd-notif-seed-4',
-    ownerId: 'hrd-demo-hotelmulia',
-    jobId: 'job-3',
-    jobTitle: 'Banquet Waiter / Waitress',
-    applicantName: 'Putri Ayu Lestari',
-    createdAt: 'Kemarin, 11:30 WIB',
-    message:
-      'Pelamar baru "Putri Ayu Lestari" mengajukan lamaran untuk lowongan "Banquet Waiter / Waitress" dengan 3 berkas persyaratan.'
-  }
-];
 
-const INITIAL_WORKER_NOTIFICATIONS = [
-  {
-    id: 'notif-seed-accepted',
-    type: 'DECISION',
-    decision: 'Diterima',
-    title: 'Selamat! Lamaran Anda Diterima',
-    workerId: 'worker-demo-budi',
-    workerName: 'Budi Santoso',
-    jobId: 'job-6',
-    jobTitle: 'Usher & Registrasi Seminar Nasional',
-    createdAt: 'Kemarin, 16:30 WIB',
-    message:
-      'HRD telah menyetujui lamaran Anda pada posisi "Usher & Registrasi Seminar Nasional". Silakan pantau jadwal kerja dan status pembayaran di portal Anda.'
-  },
-  {
-    id: 'notif-seed-rejected',
-    type: 'DECISION',
-    decision: 'Ditolak',
-    title: 'Pembaruan Status Lamaran',
-    workerId: 'worker-demo-budi',
-    workerName: 'Budi Santoso',
-    jobId: 'job-4',
-    jobTitle: 'Kitchen Helper Harian',
-    createdAt: '2 Hari Lalu',
-    message:
-      'Status lamaran Anda pada posisi "Kitchen Helper Harian" telah diperbarui menjadi "Ditolak". Anda dapat melamar lowongan harian lainnya yang tersedia.'
-  }
-];
 
-const normalizeWorkerCandidates = (candidates, workerProfileId) => {
-  const workerIdsByEmail = new Map();
-  return candidates.map((candidate) => {
-    const email = String(candidate.email || '').trim().toLowerCase();
-    const workerId =
-      candidate.workerId ||
-      (email === 'budisantoso@gmail.com'
-        ? workerProfileId
-        : email && email !== 'kandidat@harian.id'
-          ? workerIdsByEmail.get(email) || `worker-${candidate.id}`
-          : `worker-${candidate.id}`);
-
-    if (email && email !== 'kandidat@harian.id') {
-      workerIdsByEmail.set(email, workerId);
-    }
-
-    return {
-      email: 'kandidat@harian.id',
-      phone: '+62 812-0000-0000',
-      city: 'Jabodetabek',
-      bankAccount: '',
-      notes: '',
-      documents: [],
-      ...candidate,
-      workerId
-    };
-  });
-};
-
-const loadPersistedSprint3DbRaw = (ignoreStorage = false) => {
-  if (typeof window === 'undefined') {
-    return {
-      workerProfile: INITIAL_WORKER_PROFILE,
-      hrdProfile: INITIAL_HRD_PROFILE,
-      jobs: INITIAL_JOBS,
-      applications: INITIAL_APPLICATIONS,
-      candidates: normalizeWorkerCandidates(
-        INITIAL_CANDIDATES,
-        INITIAL_WORKER_PROFILE.id
-      ),
-      workerRatings: DEMO_WORKER_RATINGS,
-      hrdWalletBalance: 25000000,
-      paymentTransactions: INITIAL_TRANSACTIONS,
-      workerNotifications: INITIAL_WORKER_NOTIFICATIONS,
-      hrdNotifications: INITIAL_HRD_NOTIFICATIONS
-    };
-  }
-  try {
-    const raw = ignoreStorage
-      ? null
-      : window.localStorage.getItem(HARIAN_DB_STORAGE_KEY);
-    if (!raw) throw new Error('empty');
-    const parsed = JSON.parse(raw);
-    const workerProfile = {
-      ...INITIAL_WORKER_PROFILE,
-      ...(parsed.workerProfile || {}),
-      id: parsed.workerProfile?.id || INITIAL_WORKER_PROFILE.id,
-      experiences: Array.isArray(parsed.workerProfile?.experiences)
-        ? parsed.workerProfile.experiences
-        : INITIAL_WORKER_PROFILE.experiences
-    };
-    const candidates = normalizeWorkerCandidates(
-      Array.isArray(parsed.candidates)
-        ? parsed.candidates
-        : INITIAL_CANDIDATES,
-      workerProfile.id
-    );
-    const workerIdByCandidateId = new Map(
-      candidates.map((candidate) => [candidate.id, candidate.workerId])
-    );
-    const workerNotifications = (
-      Array.isArray(parsed.workerNotifications) ? parsed.workerNotifications : []
-    )
-      .map((notification) => ({
-        ...notification,
-        workerId:
-          workerIdByCandidateId.get(notification.workerId) ||
-          notification.workerId
-      }))
-      .filter((notification) => notification.workerId);
-    const seedWorkDateById = new Map(
-      INITIAL_JOBS.map((job) => [job.id, job.workDate])
-    );
-
-    return {
-      workerProfile,
-      hrdProfile: { ...INITIAL_HRD_PROFILE, ...(parsed.hrdProfile || {}) },
-      jobs: Array.isArray(parsed.jobs)
-        ? parsed.jobs.map((j) => ({
-            status: 'OPEN',
-            escrowDisbursed: 0,
-            workDate: seedWorkDateById.get(j.id) || '2026-11-28',
-            ...j
-          }))
-        : INITIAL_JOBS,
-      applications: Array.isArray(parsed.applications)
-        ? parsed.applications.map((a) => ({ documents: [], ...a }))
-        : INITIAL_APPLICATIONS,
-      candidates,
-      workerRatings: {
-        ...DEMO_WORKER_RATINGS,
-        ...(parsed.workerRatings && typeof parsed.workerRatings === 'object'
-          ? parsed.workerRatings
-          : {})
-      },
-      hrdWalletBalance:
-        typeof parsed.hrdWalletBalance === 'number' ? parsed.hrdWalletBalance : 25000000,
-      paymentTransactions: Array.isArray(parsed.paymentTransactions)
-        ? parsed.paymentTransactions
-        : INITIAL_TRANSACTIONS,
-      workerNotifications,
-      hrdNotifications: Array.isArray(parsed.hrdNotifications)
-        ? parsed.hrdNotifications
-        : []
-    };
-  } catch {
-    return {
-      workerProfile: INITIAL_WORKER_PROFILE,
-      hrdProfile: INITIAL_HRD_PROFILE,
-      jobs: INITIAL_JOBS,
-      applications: INITIAL_APPLICATIONS,
-      candidates: normalizeWorkerCandidates(
-        INITIAL_CANDIDATES,
-        INITIAL_WORKER_PROFILE.id
-      ),
-      workerRatings: DEMO_WORKER_RATINGS,
-      hrdWalletBalance: 25000000,
-      paymentTransactions: INITIAL_TRANSACTIONS,
-      workerNotifications: INITIAL_WORKER_NOTIFICATIONS,
-      hrdNotifications: INITIAL_HRD_NOTIFICATIONS
-    };
-  }
-};
-
-// Per-account layer: each account keeps its own profile (and HRD wallet) in
-// `accountData`, and shared records are tagged with the account that owns them
-// (jobs.ownerId, applications.workerId, transactions/HRD notifications.ownerId).
-// ignoreStorage = true returns pure seed data (used by "Reset Akun Demo").
-const loadPersistedSprint3Db = (ignoreStorage = false) => {
-  let db = loadPersistedSprint3DbRaw(ignoreStorage);
-  let storedAccountData = null;
-  let storedSeedVersion = HARIAN_SEED_VERSION;
-  if (!ignoreStorage && typeof window !== 'undefined') {
-    try {
-      const parsed = JSON.parse(
-        window.localStorage.getItem(HARIAN_DB_STORAGE_KEY) || 'null'
-      );
-      if (parsed) storedSeedVersion = Number(parsed.seedVersion || 0);
-      if (parsed?.accountData && typeof parsed.accountData === 'object') {
-        storedAccountData = parsed.accountData;
-      }
-    } catch {
-      storedAccountData = null;
-    }
-  }
-
-  // Saved data from an older seed version: add the dummy records it is missing.
-  if (storedSeedVersion < HARIAN_SEED_VERSION) {
-    const seed = loadPersistedSprint3DbRaw(true);
-    const addMissing = (current, seedList) => {
-      const ids = new Set(current.map((item) => item.id));
-      return [...current, ...seedList.filter((item) => !ids.has(item.id))];
-    };
-    db = {
-      ...db,
-      jobs: addMissing(db.jobs, seed.jobs),
-      applications: addMissing(db.applications, seed.applications),
-      candidates: addMissing(db.candidates, seed.candidates),
-      // Seed transactions keep the owner defined in the seed (e.g. tx-5 → FastLogistics).
-      paymentTransactions: addMissing(
-        db.paymentTransactions.map((tx) => {
-          const seedTx = seed.paymentTransactions.find((t) => t.id === tx.id);
-          return seedTx ? { ...tx, ownerId: seedTx.ownerId } : tx;
-        }),
-        seed.paymentTransactions
-      ),
-      workerNotifications: addMissing(
-        db.workerNotifications,
-        seed.workerNotifications
-      ),
-      hrdNotifications: addMissing(db.hrdNotifications, seed.hrdNotifications),
-      workerRatings: { ...seed.workerRatings, ...db.workerRatings }
-    };
-  }
-
-  // Older saves had one shared worker + one shared HRD: hand them to the demo accounts.
-  const demoAccountData = {
-    [DEMO_WORKER_ACCOUNT_ID]: {
-      profile: { ...db.workerProfile, id: DEMO_WORKER_ACCOUNT_ID }
-    },
-    [DEMO_HRD_ACCOUNT_ID]: {
-      profile: db.hrdProfile,
-      walletBalance: db.hrdWalletBalance
-    }
-  };
-  DEMO_COMPANY_ACCOUNTS.forEach(({ accountId, walletBalance, ...profile }) => {
-    demoAccountData[accountId] = {
-      profile: {
-        ...createBlankHrdProfile(),
-        ...profile,
-        description: `Akun demo ${profile.companyName} di platform HARIAN.`
-      },
-      walletBalance
-    };
-  });
-  const accountData = { ...demoAccountData, ...(storedAccountData || {}) };
-
-  const demoCompany =
-    accountData[DEMO_HRD_ACCOUNT_ID]?.profile?.companyName || DEMO_HRD_COMPANY;
-  const ownerByCompany = new Map(
-    DEMO_COMPANY_ACCOUNTS.map((c) => [c.companyName, c.accountId])
-  );
-  // Kitchen Helper (Restoran FGH) moved from Hospitality to the new F&B category.
-  const migratedJobs = db.jobs.map((j) =>
-    j.id === 'job-4' && j.category === 'Hospitality'
-      ? { ...j, category: 'Food & Beverage' }
-      : j
-  );
-  Object.values(accountData).forEach((entry) => {
-    if (entry?.profile && 'industry' in entry.profile) {
-      entry.profile = {
-        ...entry.profile,
-        industry: normalizeIndustry(entry.profile.industry)
-      };
-    }
-  });
-  const jobs = migratedJobs.map((j) =>
-    'ownerId' in j
-      ? j
-      : {
-          ...j,
-          ownerId:
-            j.company === DEMO_HRD_COMPANY || j.company === demoCompany
-              ? DEMO_HRD_ACCOUNT_ID
-              : ownerByCompany.get(j.company) || null
-        }
-  );
-  const ownerByJobId = new Map(jobs.map((j) => [j.id, j.ownerId]));
-
-  return {
-    ...db,
-    jobs,
-    applications: db.applications.map((a) =>
-      a.workerId ? a : { ...a, workerId: DEMO_WORKER_ACCOUNT_ID }
-    ),
-    paymentTransactions: db.paymentTransactions.map((t) =>
-      t.ownerId ? t : { ...t, ownerId: DEMO_HRD_ACCOUNT_ID }
-    ),
-    hrdNotifications: db.hrdNotifications.map((n) =>
-      n.ownerId
-        ? n
-        : { ...n, ownerId: ownerByJobId.get(n.jobId) || DEMO_HRD_ACCOUNT_ID }
-    ),
-    accountData
-  };
-};
 
 const CARA_KERJA_STEPS = {
   worker: [
@@ -3660,10 +1952,11 @@ export default function App() {
   // Restore Last Visited Session, View & Sub-Tab Across Page Refreshes
   const initialSession = useMemo(() => loadPersistedSession(), []);
   // 'landing' | 'login' | 'register' | 'onboarding-worker' | 'onboarding-hrd' | 'profile' | 'worker' | 'hrd'
-  const [activeView, setActiveView] = useState(initialSession.activeView);
-  const [authenticatedRole, setAuthenticatedRole] = useState(
-    initialSession.authenticatedRole
-  ); // null | 'worker' | 'hrd'
+  // A remembered portal view is only restored after the server confirms the session.
+  const [activeView, setActiveView] = useState(
+    initialSession.authenticatedRole ? 'landing' : initialSession.activeView
+  );
+  const [authenticatedRole, setAuthenticatedRole] = useState(null); // null | 'worker' | 'hrd'
   const [isNavScrolled, setIsNavScrolled] = useState(false);
   const [showInitialBootSplash, setShowInitialBootSplash] = useState(
     initialSession.activeView === 'landing' && !initialSession.authenticatedRole
@@ -3712,47 +2005,35 @@ export default function App() {
   const [workerFavCategory, setWorkerFavCategory] = useState(
     'Logistics & Warehouse'
   );
-  const initialDb = useMemo(() => loadPersistedSprint3Db(), []);
+  // Database (Neon) connection state. Data is loaded from /api/state once the
+  // server has told us who is signed in (httpOnly session cookie).
+  const [dbStatus, setDbStatus] = useState('loading'); // 'loading' | 'ready' | 'error'
+  const [dbError, setDbError] = useState('');
+  const [demoAccounts, setDemoAccounts] = useState([]);
+  const [activityModalOpen, setActivityModalOpen] = useState(false);
+  const [activityLog, setActivityLog] = useState({ status: 'idle', items: [], error: '' });
 
-  // Registered accounts + the signed-in account (US-01, US-02)
-  const [accounts, setAccounts] = useState(loadPersistedAccounts);
-  const [activeAccountId, setActiveAccountId] = useState(initialSession.accountId);
-  const [accountData, setAccountData] = useState(initialDb.accountData);
+  // The signed-in account ({ id, email, role }) and the profile data the server
+  // returned (own profile + public company profiles).
+  const [currentAccount, setCurrentAccount] = useState(null);
+  const activeAccountId = currentAccount?.id ?? null;
+  const [accountData, setAccountData] = useState({});
   const [registerError, setRegisterError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
-  // workerProfile / hrdProfile / hrdWalletBalance always hold the signed-in account's data.
-  const initialAccountState = useMemo(() => {
-    const data = initialDb.accountData[initialSession.accountId] || {};
-    const isWorker = initialSession.authenticatedRole === 'worker';
-    const isHrd = initialSession.authenticatedRole === 'hrd';
-    return {
-      workerProfile: isWorker
-        ? {
-            ...createBlankWorkerProfile(initialSession.accountId),
-            ...(data.profile || {}),
-            id: initialSession.accountId
-          }
-        : createBlankWorkerProfile(),
-      hrdProfile: isHrd
-        ? { ...createBlankHrdProfile(), ...(data.profile || {}) }
-        : createBlankHrdProfile(),
-      walletBalance: isHrd ? Number(data.walletBalance || 0) : 0
-    };
-  }, [initialDb, initialSession]);
 
   const [hrdOnboardStep, setHrdOnboardStep] = useState(1);
-  const [hrdProfile, setHrdProfile] = useState(initialAccountState.hrdProfile);
+  const [hrdProfile, setHrdProfile] = useState(createBlankHrdProfile);
 
   // Auth & Profile State (US-01, US-02, US-07)
   const [loginRole, setLoginRole] = useState('worker'); // 'worker' | 'hrd'
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
-  const [workerProfile, setWorkerProfile] = useState(initialAccountState.workerProfile);
-  const [workerProfileDraft, setWorkerProfileDraft] = useState(
-    initialAccountState.workerProfile
+  const [workerProfile, setWorkerProfile] = useState(() => createBlankWorkerProfile());
+  const [workerProfileDraft, setWorkerProfileDraft] = useState(() =>
+    createBlankWorkerProfile()
   );
-  const [hrdProfileDraft, setHrdProfileDraft] = useState(initialAccountState.hrdProfile);
+  const [hrdProfileDraft, setHrdProfileDraft] = useState(createBlankHrdProfile);
   const [profileFormFeedback, setProfileFormFeedback] = useState(null);
   const [profileSubmittedOnce, setProfileSubmittedOnce] = useState(false);
   const profileFormRef = useRef(null);
@@ -3760,12 +2041,9 @@ export default function App() {
   // US-11: Worker Experience History & Bank Account States
   const [profileStep, setProfileStep] = useState(initialSession.profileStep || 1);
   const [bankFormDraft, setBankFormDraft] = useState({
-    bankName: initialAccountState.workerProfile.bankName || 'BCA',
-    accountNumber: initialAccountState.workerProfile.accountNumber || '',
-    accountHolder:
-      initialAccountState.workerProfile.accountHolder ||
-      initialAccountState.workerProfile.fullName ||
-      ''
+    bankName: 'BCA',
+    accountNumber: '',
+    accountHolder: ''
   });
   const [bankSubmittedOnce, setBankSubmittedOnce] = useState(false);
   const [bankFormFeedback, setBankFormFeedback] = useState(null);
@@ -3782,28 +2060,18 @@ export default function App() {
   const expFormRef = useRef(null);
 
   // Core Portal Data State (Jobs, Applications, Candidates, Wallet, Transactions)
-  const [jobs, setJobs] = useState(initialDb.jobs);
-  const [applications, setApplications] = useState(initialDb.applications);
-  const [candidates, setCandidates] = useState(initialDb.candidates);
-  const [workerRatings, setWorkerRatings] = useState(initialDb.workerRatings);
-  const [selectedJobId, setSelectedJobId] = useState(
-    initialDb.jobs[0]?.id || INITIAL_JOBS[0].id
-  );
+  const [jobs, setJobs] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [candidates, setCandidates] = useState([]);
+  const [workerRatings, setWorkerRatings] = useState({});
+  const [selectedJobId, setSelectedJobId] = useState(null);
   const [jobDetailModalId, setJobDetailModalId] = useState(null);
   const [workerSubTab, setWorkerSubTab] = useState(initialSession.workerSubTab); // 'explore' | 'applications'
   const [hrdSubTab, setHrdSubTab] = useState(initialSession.hrdSubTab); // 'jobs' | 'applicants' | 'mfep' | 'escrow'
-  const [hrdWalletBalance, setHrdWalletBalance] = useState(
-    initialAccountState.walletBalance
-  );
-  const [paymentTransactions, setPaymentTransactions] = useState(
-    initialDb.paymentTransactions
-  );
-  const [workerNotifications, setWorkerNotifications] = useState(
-    initialDb.workerNotifications
-  );
-  const [hrdNotifications, setHrdNotifications] = useState(
-    initialDb.hrdNotifications
-  );
+  const [hrdWalletBalance, setHrdWalletBalance] = useState(0);
+  const [paymentTransactions, setPaymentTransactions] = useState([]);
+  const [workerNotifications, setWorkerNotifications] = useState([]);
+  const [hrdNotifications, setHrdNotifications] = useState([]);
   const [confirmCancelAppModal, setConfirmCancelAppModal] = useState(null);
   const [emptyReportModal, setEmptyReportModal] = useState(false);
 
@@ -3867,7 +2135,6 @@ export default function App() {
         HARIAN_SESSION_STORAGE_KEY,
         JSON.stringify({
           authenticatedRole,
-          accountId: activeAccountId,
           activeView,
           workerSubTab,
           hrdSubTab,
@@ -3877,27 +2144,7 @@ export default function App() {
     } catch {
       // Ignore storage errors in restricted browsing modes
     }
-  }, [
-    authenticatedRole,
-    activeAccountId,
-    activeView,
-    workerSubTab,
-    hrdSubTab,
-    profileStep
-  ]);
-
-  // Persist registered accounts (email, role, password hash)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(
-        HARIAN_ACCOUNTS_STORAGE_KEY,
-        JSON.stringify(accounts)
-      );
-    } catch {
-      // Ignore storage errors in restricted browsing modes
-    }
-  }, [accounts]);
+  }, [authenticatedRole, activeView, workerSubTab, hrdSubTab, profileStep]);
 
   // Keep the signed-in account's own data in its slot of accountData
   useEffect(() => {
@@ -3956,77 +2203,188 @@ export default function App() {
   const deleteApplicantDialogTitleId = useId();
   const rateWorkerDialogTitleId = useId();
   const resetDemoDialogTitleId = useId();
+  const activityDialogTitleId = useId();
   const previewDocDialogTitleId = useId();
   const paymentDialogTitleId = useId();
   const receiptDialogTitleId = useId();
   const cancelAppDialogTitleId = useId();
   const emptyReportDialogTitleId = useId();
 
-  // Persist Sprint 3 Database State to localStorage Consistently
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const compactDocs = (docs) =>
-      Array.isArray(docs)
-        ? docs.map((d) => {
-            if (d?.dataUrl && d.dataUrl.length > 650000) {
-              RUNTIME_LARGE_FILE_CACHE.set(d.id, d.dataUrl);
-              return { ...d, dataUrl: null };
-            }
-            return d;
-          })
-        : [];
-
-    const payload = {
-      seedVersion: HARIAN_SEED_VERSION,
-      accountData,
-      jobs,
-      applications: applications.map((a) => ({
-        ...a,
-        documents: compactDocs(a.documents)
-      })),
-      candidates: candidates.map((c) => ({
-        ...c,
-        documents: compactDocs(c.documents)
-      })),
-      workerRatings,
-      paymentTransactions,
-      workerNotifications,
-      hrdNotifications
-    };
-
-    try {
-      window.localStorage.setItem(HARIAN_DB_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      try {
-        const slimPayload = {
-          ...payload,
-          applications: payload.applications.map((a) => ({
-            ...a,
-            documents: (a.documents || []).map((d) => ({ ...d, dataUrl: null }))
-          })),
-          candidates: payload.candidates.map((c) => ({
-            ...c,
-            documents: (c.documents || []).map((d) => ({ ...d, dataUrl: null }))
-          }))
-        };
-        window.localStorage.setItem(
-          HARIAN_DB_STORAGE_KEY,
-          JSON.stringify(slimPayload)
-        );
-      } catch {
-        // Ignore storage errors in restricted modes
-      }
-    }
-  }, [
-    accountData,
+  // ==========================================================================
+  // DATABASE SYNC (Neon Postgres via /api)
+  // Every change to the synced collections is diffed against the last state the
+  // server confirmed and sent as one batch; the server checks permissions and
+  // writes an activity-log entry per change. A poll picks up changes made by
+  // other accounts (e.g. HRD accepting an application).
+  // ==========================================================================
+  const syncSnapshotRef = useRef(null);
+  const syncTimerRef = useRef(null);
+  const syncInFlightRef = useRef(false);
+  const syncPendingRef = useRef(false);
+  const latestDataRef = useRef(null);
+  latestDataRef.current = {
+    account: currentAccount,
     jobs,
     applications,
     candidates,
-    workerRatings,
+    transactions: paymentTransactions,
+    workerNotifications,
+    hrdNotifications,
+    ratings: workerRatings,
+    ownEntry: currentAccount ? accountData[currentAccount.id] : null
+  };
+
+  // The signed-in account's own profile entry in the exact shape the app keeps it.
+  const normalizeOwnEntry = (account, entry = {}) =>
+    account.role === 'worker'
+      ? {
+          profile: {
+            ...createBlankWorkerProfile(account.id),
+            ...(entry.profile || {}),
+            id: account.id
+          }
+        }
+      : {
+          profile: { ...createBlankHrdProfile(), ...(entry.profile || {}) },
+          walletBalance: Number(entry.walletBalance || 0)
+        };
+
+  const ratingsAsList = (ratings) =>
+    Object.entries(ratings || {}).map(([id, rating]) => ({ id, ...rating }));
+
+  // Puts server data into state and records it as the synced baseline.
+  const applyServerState = (state, account) => {
+    const profiles = { ...(state.profiles || {}) };
+    if (account) profiles[account.id] = normalizeOwnEntry(account, profiles[account.id]);
+    syncSnapshotRef.current = {
+      jobs: snapshotOf(state.jobs),
+      applications: snapshotOf(state.applications),
+      candidates: snapshotOf(state.candidates),
+      transactions: snapshotOf(state.transactions),
+      workerNotifications: snapshotOf(state.workerNotifications),
+      hrdNotifications: snapshotOf(state.hrdNotifications),
+      ratings: snapshotOf(ratingsAsList(state.ratings)),
+      profile: account ? JSON.stringify(profiles[account.id]) : null
+    };
+    setJobs(state.jobs);
+    setApplications(state.applications);
+    setCandidates(state.candidates);
+    setPaymentTransactions(state.transactions);
+    setWorkerNotifications(state.workerNotifications);
+    setHrdNotifications(state.hrdNotifications);
+    setWorkerRatings(state.ratings || {});
+    setAccountData(profiles);
+    return profiles;
+  };
+
+  const reloadFromServer = async () => {
+    const { account, state } = await api.getState();
+    const current = latestDataRef.current.account;
+    if (current && (!account || account.id !== current.id)) {
+      // Session expired or replaced in another tab.
+      clearSignedInState();
+      applyServerState(state, null);
+      triggerToast('Sesi Anda berakhir. Silakan masuk kembali.');
+      return;
+    }
+    applyServerState(state, account);
+  };
+
+  const runSync = async () => {
+    const snap = syncSnapshotRef.current;
+    const data = latestDataRef.current;
+    if (!snap || !data?.account) {
+      syncPendingRef.current = false;
+      return;
+    }
+    if (syncInFlightRef.current) {
+      syncTimerRef.current = setTimeout(runSync, 300);
+      return;
+    }
+
+    // Large uploads stay viewable this session even though only metadata is synced.
+    for (const record of [...data.applications, ...data.candidates]) {
+      for (const doc of record?.documents || []) {
+        if (doc?.dataUrl) RUNTIME_LARGE_FILE_CACHE.set(doc.id, doc.dataUrl);
+      }
+    }
+
+    const changes = {};
+    for (const collection of SYNCED_COLLECTIONS) {
+      const diff = diffCollection(snap[collection], data[collection] || []);
+      if (diff.upserts.length || diff.deletes.length) changes[collection] = diff;
+    }
+    const ratingDiff = diffCollection(snap.ratings, ratingsAsList(data.ratings));
+    if (ratingDiff.upserts.length) changes.ratings = { upserts: ratingDiff.upserts };
+    const ownText = data.ownEntry ? JSON.stringify(data.ownEntry) : null;
+    if (ownText && ownText !== snap.profile) {
+      changes.profile = { upserts: [{ id: data.account.id, ...data.ownEntry }] };
+    }
+
+    if (Object.keys(changes).length === 0) {
+      syncPendingRef.current = false;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    try {
+      await api.sync(changes);
+      for (const [collection, diff] of Object.entries(changes)) {
+        if (collection === 'profile') {
+          snap.profile = ownText;
+          continue;
+        }
+        for (const record of diff.upserts || []) {
+          snap[collection].set(record.id, JSON.stringify(record));
+        }
+        for (const id of diff.deletes || []) snap[collection].delete(id);
+      }
+    } catch (error) {
+      triggerToast(`Perubahan tidak tersimpan ke database: ${error.message}`);
+      try {
+        await reloadFromServer();
+      } catch {
+        // Keep local state; the next change retries.
+      }
+    } finally {
+      syncInFlightRef.current = false;
+      syncPendingRef.current = false;
+    }
+  };
+
+  // Debounced sync whenever synced data changes.
+  useEffect(() => {
+    if (dbStatus !== 'ready' || !currentAccount) return undefined;
+    syncPendingRef.current = true;
+    clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(runSync, 400);
+    return undefined;
+    // runSync reads the latest data through latestDataRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    dbStatus,
+    currentAccount,
+    jobs,
+    applications,
+    candidates,
     paymentTransactions,
     workerNotifications,
-    hrdNotifications
+    hrdNotifications,
+    workerRatings,
+    accountData
   ]);
+
+  // Pick up changes made by other accounts every 20 seconds.
+  useEffect(() => {
+    if (dbStatus !== 'ready' || !currentAccount) return undefined;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (syncPendingRef.current || syncInFlightRef.current) return;
+      reloadFromServer().catch(() => {});
+    }, 20000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dbStatus, currentAccount]);
 
   // Scroll & Animation Refs
   const landingRootRef = useRef(null);
@@ -4243,38 +2601,44 @@ export default function App() {
     setApplicantStatusFilter('ALL');
   };
 
-  // Loads an account's saved data into the "active account" states and signs it in.
+  // Loads an account's data (from the server's profiles map) into the
+  // "active account" states and signs it in on this screen.
   const loadAccountIntoState = (account, dataMap = accountData) => {
-    const data = dataMap[account.id] || {};
+    const data = normalizeOwnEntry(account, dataMap[account.id]);
     if (account.role === 'worker') {
-      const profile = {
-        ...createBlankWorkerProfile(account.id),
-        ...(data.profile || {}),
-        id: account.id
-      };
-      setWorkerProfile(profile);
-      setWorkerProfileDraft(profile);
+      setWorkerProfile(data.profile);
+      setWorkerProfileDraft(data.profile);
       setBankFormDraft({
-        bankName: profile.bankName || 'BCA',
-        accountNumber: profile.accountNumber || '',
-        accountHolder: profile.accountHolder || profile.fullName || ''
+        bankName: data.profile.bankName || 'BCA',
+        accountNumber: data.profile.accountNumber || '',
+        accountHolder: data.profile.accountHolder || data.profile.fullName || ''
       });
     } else {
-      const profile = { ...createBlankHrdProfile(), ...(data.profile || {}) };
-      setHrdProfile(profile);
-      setHrdProfileDraft(profile);
-      setHrdWalletBalance(Number(data.walletBalance || 0));
+      setHrdProfile(data.profile);
+      setHrdProfileDraft(data.profile);
+      setHrdWalletBalance(data.walletBalance);
     }
     resetAccountScopedForms();
-    setActiveAccountId(account.id);
+    setCurrentAccount({ id: account.id, email: account.email, role: account.role });
     setAuthenticatedRole(account.role);
   };
 
-  const handleLogout = () => {
+  // Signs the account in after the server accepted it (login, register, reload).
+  const enterAccount = async (account) => {
+    const { state } = await api.getState();
+    const profiles = applyServerState(state, account);
+    loadAccountIntoState(account, profiles);
+    return profiles[account.id];
+  };
+
+  // Clears everything that belongs to the signed-in account from the screen.
+  const clearSignedInState = () => {
+    clearTimeout(syncTimerRef.current);
+    syncPendingRef.current = false;
     setNotifPanelOpen(false);
+    setActivityModalOpen(false);
     setAuthenticatedRole(null);
-    setActiveAccountId(null);
-    // Data is already saved in accountData; clear the active copies.
+    setCurrentAccount(null);
     const blankWorker = createBlankWorkerProfile();
     const blankHrd = createBlankHrdProfile();
     setWorkerProfile(blankWorker);
@@ -4299,62 +2663,112 @@ export default function App() {
     setConfirmCancelAppModal(null);
     setEmptyReportModal(false);
     setActiveView('landing');
+  };
+
+  const handleLogout = async () => {
+    // Save anything still waiting to be synced before the session ends.
+    clearTimeout(syncTimerRef.current);
+    await runSync();
+    try {
+      await api.logout();
+    } catch {
+      // The local sign-out below still happens; the cookie expires on its own.
+    }
+    clearSignedInState();
+    try {
+      const { state } = await api.getState();
+      applyServerState(state, null);
+    } catch {
+      // Public data reloads on the next visit.
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
     triggerToast('Anda telah keluar dari sesi akun.');
   };
 
-  // Reset Akun Demo: restores the demo accounts and the seed data to their initial
-  // state. Accounts registered by users (and everything they own) are kept.
-  const handleResetDemoData = () => {
-    const seed = loadPersistedSprint3Db(true);
-    const userWorkerIds = new Set(
-      accounts
-        .filter((acc) => acc.role === 'worker' && !DEMO_ACCOUNT_IDS.has(acc.id))
-        .map((acc) => acc.id)
-    );
-    const isUserHrd = (ownerId) => Boolean(ownerId) && !DEMO_ACCOUNT_IDS.has(ownerId);
-    const seedJobIds = new Set(seed.jobs.map((j) => j.id));
-    const userJobs = jobs.filter((j) => isUserHrd(j.ownerId) && !seedJobIds.has(j.id));
-    const userJobIds = new Set(userJobs.map((j) => j.id));
-
-    const nextAccountData = { ...accountData, ...seed.accountData };
-    setAccountData(nextAccountData);
-    setJobs([...seed.jobs, ...userJobs]);
-    setApplications([
-      ...seed.applications,
-      ...applications.filter((a) => userWorkerIds.has(a.workerId))
-    ]);
-    setCandidates([
-      ...seed.candidates,
-      ...candidates.filter(
-        (c) => userWorkerIds.has(c.workerId) || userJobIds.has(c.jobId)
-      )
-    ]);
-    setWorkerRatings((prev) => ({ ...prev, ...DEMO_WORKER_RATINGS }));
-    setPaymentTransactions([
-      ...seed.paymentTransactions,
-      ...paymentTransactions.filter((tx) => isUserHrd(tx.ownerId))
-    ]);
-    setWorkerNotifications([
-      ...seed.workerNotifications,
-      ...workerNotifications.filter((n) => userWorkerIds.has(n.workerId))
-    ]);
-    setHrdNotifications([
-      ...seed.hrdNotifications,
-      ...hrdNotifications.filter((n) => isUserHrd(n.ownerId))
-    ]);
-
-    const activeAccount = accounts.find((acc) => acc.id === activeAccountId);
-    if (activeAccount) {
-      loadAccountIntoState(activeAccount, nextAccountData);
-    } else {
-      resetAccountScopedForms();
+  // Reset Akun Demo: the server restores the demo accounts and dummy data.
+  // Accounts registered by users (and everything they own) are kept.
+  const [resetDemoBusy, setResetDemoBusy] = useState(false);
+  const handleResetDemoData = async () => {
+    if (resetDemoBusy) return;
+    setResetDemoBusy(true);
+    try {
+      clearTimeout(syncTimerRef.current);
+      await runSync();
+      await api.resetDemo();
+      const account = latestDataRef.current.account;
+      if (account) {
+        await enterAccount(account);
+      } else {
+        const { state } = await api.getState();
+        applyServerState(state, null);
+        resetAccountScopedForms();
+      }
+      setConfirmResetDemo(false);
+      triggerToast(
+        'Data akun demo berhasil dikembalikan ke kondisi awal. Akun yang Anda daftarkan tetap tersimpan.'
+      );
+    } catch (error) {
+      triggerToast(`Reset gagal: ${error.message}`);
+    } finally {
+      setResetDemoBusy(false);
     }
-    setConfirmResetDemo(false);
-    triggerToast(
-      'Data akun demo berhasil dikembalikan ke kondisi awal. Akun yang Anda daftarkan tetap tersimpan.'
-    );
   };
+
+  // Riwayat Aktivitas: log entries from the database that concern this account.
+  const openActivityLog = async () => {
+    setActivityModalOpen(true);
+    setActivityLog((prev) => ({ ...prev, status: 'loading', error: '' }));
+    try {
+      clearTimeout(syncTimerRef.current);
+      await runSync();
+      const { activity } = await api.getActivity(150);
+      setActivityLog({ status: 'ready', items: activity, error: '' });
+    } catch (error) {
+      setActivityLog({ status: 'error', items: [], error: error.message });
+    }
+  };
+
+  // Bootstrap: who is signed in (session cookie) + the data they may see.
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      LEGACY_STORAGE_KEYS.forEach((key) => window.localStorage.removeItem(key));
+    } catch {
+      // Ignore storage errors in restricted browsing modes
+    }
+    (async () => {
+      try {
+        const [{ account, state }, demo] = await Promise.all([
+          api.getState(),
+          api.getDemoAccounts().catch(() => ({ accounts: [] }))
+        ]);
+        if (cancelled) return;
+        setDemoAccounts(demo.accounts || []);
+        const profiles = applyServerState(state, account);
+        if (account) {
+          loadAccountIntoState(account, profiles);
+          const portal = account.role === 'hrd' ? 'hrd' : 'worker';
+          setActiveView(
+            initialSession.authenticatedRole === account.role &&
+              (initialSession.activeView === portal ||
+                initialSession.activeView === 'profile')
+              ? initialSession.activeView
+              : portal
+          );
+        }
+        setDbStatus('ready');
+      } catch (error) {
+        if (cancelled) return;
+        setDbError(error.message);
+        setDbStatus('error');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const openProfileEditor = (initialStep = 1) => {
     if (!authenticatedRole) {
@@ -4547,9 +2961,8 @@ export default function App() {
     return tx;
   };
 
-  // Auth Handlers (US-01, US-02): real accounts stored per email + role.
-  const ROLE_LABEL = { worker: 'Pekerja Harian', hrd: 'Instansi/HRD' };
-
+  // Auth Handlers (US-01, US-02): accounts live in the database; the server
+  // hashes passwords and sets an httpOnly session cookie.
   const failRegister = (message) => {
     setRegisterError(message);
     triggerToast(message);
@@ -4578,66 +2991,41 @@ export default function App() {
       failRegister('Konfirmasi kata sandi belum sesuai!');
       return;
     }
-    if (accounts.some((acc) => acc.email === email && acc.role === registerRole)) {
-      failRegister(
-        `Email ${email} sudah terdaftar sebagai ${ROLE_LABEL[registerRole]}. Silakan masuk.`
-      );
-      return;
-    }
-
-    setAuthBusy(true);
-    let passwordHash;
-    try {
-      passwordHash = await hashPassword(email, registerPassword);
-    } catch {
-      setAuthBusy(false);
-      failRegister(
-        'Browser tidak mendukung enkripsi kata sandi. Buka aplikasi lewat http://localhost atau HTTPS.'
-      );
-      return;
-    }
-    setAuthBusy(false);
-
-    const id = `${registerRole}-${Date.now().toString(36)}${Math.random()
-      .toString(36)
-      .slice(2, 6)}`;
-    const account = {
-      id,
-      email,
-      role: registerRole,
-      passwordHash,
-      createdAt: new Date().toISOString()
-    };
 
     // The register form fields write into workerProfile / hrdProfile.
-    const entry =
+    const profile =
       registerRole === 'worker'
         ? {
-            profile: {
-              ...createBlankWorkerProfile(id),
-              fullName: (workerProfile.fullName || '').trim(),
-              phone: (workerProfile.phone || '').trim(),
-              city: (workerProfile.city || '').trim(),
-              accountHolder: (workerProfile.fullName || '').trim()
-            }
+            fullName: (workerProfile.fullName || '').trim(),
+            phone: (workerProfile.phone || '').trim(),
+            city: (workerProfile.city || '').trim(),
+            accountHolder: (workerProfile.fullName || '').trim()
           }
         : {
-            profile: {
-              ...createBlankHrdProfile(),
-              companyName: (hrdProfile.companyName || '').trim(),
-              industry: (hrdProfile.industry || '').trim(),
-              picContact: (hrdProfile.picContact || '').trim(),
-              paymentMethod:
-                hrdProfile.paymentMethod ||
-                createBlankHrdProfile().paymentMethod
-            },
-            walletBalance: 0
+            companyName: (hrdProfile.companyName || '').trim(),
+            industry: (hrdProfile.industry || '').trim(),
+            picContact: (hrdProfile.picContact || '').trim(),
+            paymentMethod:
+              hrdProfile.paymentMethod || createBlankHrdProfile().paymentMethod
           };
-    const nextAccountData = { ...accountData, [id]: entry };
 
-    setAccounts((prev) => [...prev, account]);
-    setAccountData(nextAccountData);
-    loadAccountIntoState(account, nextAccountData);
+    setAuthBusy(true);
+    let ownEntry;
+    try {
+      const { account } = await api.register({
+        email,
+        password: registerPassword,
+        role: registerRole,
+        profile
+      });
+      ownEntry = await enterAccount(account);
+    } catch (error) {
+      failRegister(error.message);
+      return;
+    } finally {
+      setAuthBusy(false);
+    }
+
     setLoginEmail(email);
     setLoginRole(registerRole);
     setRegisterPassword('');
@@ -4646,12 +3034,12 @@ export default function App() {
     if (registerRole === 'worker') {
       setFilterCategory(workerFavCategory);
       triggerToast(
-        `Pendaftaran berhasil! Selamat datang di Portal Pekerja, ${entry.profile.fullName}.`
+        `Pendaftaran berhasil! Selamat datang di Portal Pekerja, ${ownEntry.profile.fullName}.`
       );
       switchView('worker', 'worker');
     } else {
       triggerToast(
-        `Akun Instansi ${entry.profile.companyName} aktif! Selamat datang di Portal Instansi.`
+        `Akun Instansi ${ownEntry.profile.companyName} aktif! Selamat datang di Portal Instansi.`
       );
       switchView('hrd', 'hrd');
     }
@@ -4661,56 +3049,41 @@ export default function App() {
     e.preventDefault();
     if (authBusy) return;
     const email = normalizeEmail(loginEmail);
-    const wrongCredentials = 'Email atau Password salah, silahkan coba lagi.';
     if (!email || !loginPassword) {
-      setLoginError(wrongCredentials);
+      setLoginError('Email atau Password salah, silahkan coba lagi.');
       return;
     }
 
     setAuthBusy(true);
-    let passwordHash = null;
+    let ownEntry;
+    let account;
     try {
-      passwordHash = await hashPassword(email, loginPassword);
-    } catch {
-      passwordHash = null;
-    }
-    setAuthBusy(false);
-
-    const account = accounts.find(
-      (acc) => acc.email === email && acc.role === loginRole
-    );
-    if (!account || !passwordHash || account.passwordHash !== passwordHash) {
-      const otherRoleAccount = accounts.find(
-        (acc) =>
-          acc.email === email &&
-          acc.role !== loginRole &&
-          acc.passwordHash === passwordHash
-      );
-      setLoginError(
-        otherRoleAccount
-          ? `${wrongCredentials} Email ini terdaftar sebagai ${
-              ROLE_LABEL[otherRoleAccount.role]
-            }, pilih tab peran yang sesuai.`
-          : wrongCredentials
-      );
+      ({ account } = await api.login({
+        email,
+        password: loginPassword,
+        role: loginRole
+      }));
+      ownEntry = await enterAccount(account);
+    } catch (error) {
+      setLoginError(error.message);
       return;
+    } finally {
+      setAuthBusy(false);
     }
 
     setLoginError('');
     setLoginPassword('');
-    loadAccountIntoState(account);
-    const savedProfile = accountData[account.id]?.profile || {};
     if (account.role === 'hrd') {
       triggerToast(
         `Berhasil masuk ke Portal Instansi${
-          savedProfile.companyName ? ` ${savedProfile.companyName}` : ''
+          ownEntry.profile.companyName ? ` ${ownEntry.profile.companyName}` : ''
         }.`
       );
       switchView('hrd', 'hrd');
     } else {
       triggerToast(
         `Selamat datang kembali${
-          savedProfile.fullName ? `, ${savedProfile.fullName}` : ''
+          ownEntry.profile.fullName ? `, ${ownEntry.profile.fullName}` : ''
         }!`
       );
       switchView('worker', 'worker');
@@ -5126,8 +3499,7 @@ export default function App() {
         jobId: job.id,
         name: workerProfile.fullName,
         email:
-          accounts.find((acc) => acc.id === activeAccountId)?.email ||
-          'pekerja@harian.id',
+          currentAccount?.email || 'pekerja@harian.id',
         phone: workerProfile.phone,
         city: workerProfile.city,
         bankAccount: workerProfile.bankAccount || '',
@@ -8235,15 +6607,13 @@ export default function App() {
                 <span className="font-mono-metric">harian123</span>)
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {accounts
-                  .filter(
-                    (acc) =>
-                      acc.role === loginRole && acc.createdAt === 'Akun demo'
-                  )
+                {demoAccounts
+                  .filter((acc) => acc.role === loginRole)
                   .map((acc) => (
                     <button
-                      key={acc.id}
+                      key={acc.email}
                       type="button"
+                      title={acc.company || undefined}
                       onClick={() => {
                         setLoginEmail(acc.email);
                         setLoginPassword('harian123');
@@ -9505,6 +7875,14 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={openActivityLog}
+                className="btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5"
+              >
+                <Clock className="w-3.5 h-3.5 text-accent-primary" />
+                <span>Riwayat Aktivitas</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setConfirmResetDemo(true)}
                 className="btn-pill-secondary px-4 py-2.5 text-xs sm:text-sm inline-flex items-center gap-1.5 text-[#526382]"
               >
@@ -10706,6 +9084,14 @@ export default function App() {
               >
                 <Download className="w-4 h-4 text-accent-primary" />
                 <span>Unduh Laporan Rekrutmen (CSV)</span>
+              </button>
+              <button
+                type="button"
+                onClick={openActivityLog}
+                className="btn-pill-secondary w-full py-2.5 text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Clock className="w-4 h-4 text-accent-primary" />
+                <span>Riwayat Aktivitas</span>
               </button>
               <button
                 type="button"
@@ -13872,10 +12258,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleResetDemoData}
+                disabled={resetDemoBusy}
                 className="btn-pill-primary px-5 py-2 text-xs sm:text-sm"
-                style={{ background: '#DC2626' }}
+                style={{ background: '#DC2626', opacity: resetDemoBusy ? 0.7 : 1 }}
               >
-                Ya, Reset Data Demo
+                {resetDemoBusy ? 'Mereset data...' : 'Ya, Reset Data Demo'}
               </button>
             </div>
           </div>
@@ -14637,6 +13024,112 @@ export default function App() {
           </div>
         </div>
       </NativeModalDialog>
+
+      {/* MODAL: RIWAYAT AKTIVITAS (log dari database) */}
+      <NativeModalDialog
+        open={activityModalOpen}
+        onClose={() => setActivityModalOpen(false)}
+        labelledBy={activityDialogTitleId}
+        maxWidthClass="max-w-2xl"
+      >
+        {activityModalOpen && (
+          <div>
+            <div className="flex items-start justify-between gap-3 pb-4 mb-4 border-b border-[#DCE8FD]">
+              <div>
+                <h1 id={activityDialogTitleId} className="heading-tight text-lg">
+                  Riwayat Aktivitas
+                </h1>
+                <p className="text-xs mt-1">
+                  Semua pendaftaran, login, dan perubahan data yang berkaitan dengan akun{' '}
+                  <strong>{currentAccount?.email}</strong>, tercatat di database.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivityModalOpen(false)}
+                className="p-2 rounded-full hover:bg-white/80"
+                aria-label="Tutup riwayat aktivitas"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {activityLog.status === 'loading' && (
+              <p className="text-xs text-[#526382] py-6 text-center">Memuat riwayat...</p>
+            )}
+            {activityLog.status === 'error' && (
+              <p role="alert" className="text-xs font-semibold text-red-700 py-4">
+                {activityLog.error}
+              </p>
+            )}
+            {activityLog.status === 'ready' && activityLog.items.length === 0 && (
+              <p className="text-xs text-[#526382] py-6 text-center">
+                Belum ada aktivitas tercatat.
+              </p>
+            )}
+            {activityLog.status === 'ready' && activityLog.items.length > 0 && (
+              <ol className="max-h-[60vh] overflow-y-auto divide-y divide-[#DCE8FD]">
+                {activityLog.items.map((item) => (
+                  <li key={item.id} className="py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-accent-primary">
+                        {{
+                          register: 'Pendaftaran',
+                          login: 'Masuk',
+                          login_failed: 'Gagal masuk',
+                          logout: 'Keluar',
+                          create: 'Tambah data',
+                          update: 'Ubah data',
+                          delete: 'Hapus data',
+                          reset_demo: 'Reset demo'
+                        }[item.action] || item.action}
+                      </span>
+                      <time className="text-[10px] text-[#526382] font-mono-metric">
+                        {new Date(item.created_at).toLocaleString('id-ID', {
+                          dateStyle: 'medium',
+                          timeStyle: 'short'
+                        })}
+                      </time>
+                    </div>
+                    <p className="text-xs mt-0.5 leading-relaxed">{item.summary}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
+      </NativeModalDialog>
+
+      {/* DATABASE CONNECTION STATE (first load / connection error) */}
+      {dbStatus !== 'ready' && (
+        <div
+          role={dbStatus === 'error' ? 'alert' : 'status'}
+          className="fixed inset-0 z-[90] flex items-center justify-center p-6"
+          style={{ backgroundColor: 'var(--bg-soft)' }}
+        >
+          <div className="harian-surface-card max-w-sm w-full p-6 text-center">
+            {dbStatus === 'loading' ? (
+              <>
+                <RefreshCw className="w-6 h-6 mx-auto mb-3 animate-spin text-accent-primary" />
+                <p className="text-sm font-semibold">Menghubungkan ke database...</p>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="w-6 h-6 mx-auto mb-3 text-red-600" />
+                <p className="text-sm font-semibold mb-1">Database tidak dapat dihubungi</p>
+                <p className="text-xs mb-4">{dbError}</p>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="btn-pill-primary px-5 py-2 text-xs sm:text-sm"
+                >
+                  Coba Lagi
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* POLITE SCREEN-READER STATUS ANNOUNCER */}
       <div aria-live="polite" className="visually-hidden">
