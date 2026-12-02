@@ -1013,6 +1013,8 @@ const HarianLogo = ({ size = 'md' }) => {
 const HARIAN_DB_STORAGE_KEY = 'harian_sprint4_db_v1';
 const HARIAN_SESSION_STORAGE_KEY = 'harian_sprint3_session_v1';
 const HARIAN_ACCOUNTS_STORAGE_KEY = 'harian_accounts_v1';
+// Bump when new dummy records are added: saved data then gets the missing seed records once.
+const HARIAN_SEED_VERSION = 3;
 
 // Akun terdaftar (US-01/US-02). Password disimpan sebagai hash SHA-256 dari "email:password".
 const DEMO_WORKER_ACCOUNT_ID = 'worker-demo-budi';
@@ -1874,6 +1876,98 @@ const INITIAL_JOBS = [
     dresscode: 'Sepatu tertutup dan rompi keselamatan disediakan di lokasi.',
     description:
       'Lowongan promo mingguan yang telah ditutup dan disembunyikan dari pencarian aktif pelamar (contoh status Ditutup untuk uji coba US-08).'
+  },
+  {
+    id: 'job-8',
+    title: 'Crew Booth Pameran Otomotif',
+    company: 'PT Karya Maju',
+    ownerId: 'hrd-demo-karyamaju',
+    location: 'ICE BSD',
+    rate: 230000,
+    workDate: '2026-12-05',
+    workTime: '09:00 - 18:00',
+    scheduleType: 'Morning Shift',
+    category: 'Event Staff',
+    quota: 6,
+    applicantsCount: 2,
+    escrowHeld: 1380000,
+    escrowDisbursed: 0,
+    escrowStage: 'HELD',
+    status: 'OPEN',
+    picName: 'Rina Wijaya (Event Manager)',
+    picPhone: '+62 811-2233-4455',
+    dresscode: 'Kemeja hitam rapi, celana panjang hitam, sepatu pantofel.',
+    description:
+      'Menjaga booth pameran otomotif, menyambut pengunjung, membagikan brosur, dan membantu demo produk bersama tim sales.'
+  },
+  {
+    id: 'job-9',
+    title: 'Petugas Ticketing & Gate Konser',
+    company: 'PT Karya Maju',
+    ownerId: 'hrd-demo-karyamaju',
+    location: 'Jakarta',
+    rate: 210000,
+    workDate: '2026-12-06',
+    workTime: '15:00 - 23:00',
+    scheduleType: 'Night Shift',
+    category: 'Event Staff',
+    quota: 10,
+    applicantsCount: 2,
+    escrowHeld: 0,
+    escrowDisbursed: 0,
+    escrowStage: 'UNPAID',
+    status: 'OPEN',
+    picName: 'Fikri Ananda (Koordinator Gate)',
+    picPhone: '+62 812-5544-3322',
+    dresscode: 'Kaos panitia disediakan, celana jeans gelap, sepatu sneakers.',
+    description:
+      'Memindai e-ticket pengunjung, mengatur antrean gate masuk, dan membantu pemeriksaan gelang akses area konser.'
+  },
+  {
+    id: 'job-10',
+    title: 'Helper Gudang Merchandise Event',
+    company: 'PT Karya Maju',
+    ownerId: 'hrd-demo-karyamaju',
+    location: 'Bekasi',
+    rate: 180000,
+    workDate: '2026-12-04',
+    workTime: '08:00 - 16:00',
+    scheduleType: 'Morning Shift',
+    category: 'Logistics & Warehouse',
+    quota: 5,
+    applicantsCount: 1,
+    escrowHeld: 900000,
+    escrowDisbursed: 0,
+    escrowStage: 'HELD',
+    status: 'OPEN',
+    picName: 'Darmawan Putra (Koordinator Gudang)',
+    picPhone: '+62 812-7700-8811',
+    dresscode: 'Kaos rapi, celana panjang kerja, sepatu tertutup.',
+    description:
+      'Menghitung stok merchandise event, packing paket goodie bag, dan menyiapkan pengiriman ke lokasi acara.'
+  },
+  {
+    id: 'job-11',
+    title: 'Crew Setup Dekorasi Gala Dinner (Selesai)',
+    company: 'PT Karya Maju',
+    ownerId: 'hrd-demo-karyamaju',
+    location: 'Jakarta',
+    rate: 200000,
+    workDate: '2026-11-22',
+    workTime: '10:00 - 18:00',
+    scheduleType: 'Morning Shift',
+    category: 'Event Staff',
+    quota: 2,
+    applicantsCount: 2,
+    escrowHeld: 0,
+    escrowDisbursed: 400000,
+    escrowStage: 'PAID_H2',
+    status: 'COMPLETED',
+    picName: 'Rina Wijaya (Event Manager)',
+    picPhone: '+62 811-2233-4455',
+    dresscode: 'Kaos hitam, celana panjang, sepatu tertutup.',
+    description:
+      'Lowongan yang sudah selesai dan gajinya sudah dicairkan (contoh untuk uji coba rating pekerja US-23).'
   }
 ];
 
@@ -2255,6 +2349,242 @@ const INITIAL_CANDIDATES = [
       createSeedDoc('seed-c15-ktp', 'KTP', 'KTP_Putri_Ayu.jpg', 188000, 'image/jpeg'),
       createSeedDoc('seed-c15-sk', 'Surat Pendukung', 'Sertifikat_Banquet_Putri.pdf', 191000)
     ]
+  },
+  {
+    id: 'cand-16',
+    applicationId: null,
+    jobId: 'job-5',
+    name: 'Hendra Kurniawan',
+    email: 'hendra.kurniawan@gmail.com',
+    phone: '+62 813-4455-6677',
+    city: 'Bekasi, Jawa Barat',
+    bankAccount: 'BCA - 5512340987 (Hendra Kurniawan)',
+    roleTarget: 'Crew Bongkar Muat Logistik',
+    exp: 86,
+    avail: 88,
+    dist: 94,
+    doc: 95,
+    status: 'Pending',
+    appliedAt: 'Hari ini, 07:50 WIB',
+    notes: 'Pengalaman bongkar muat di gudang ekspedisi selama 2 tahun.',
+    documents: [
+      createSeedDoc('seed-c16-cv', 'CV', 'CV_Hendra_Kurniawan.pdf', 248000),
+      createSeedDoc('seed-c16-ktp', 'KTP', 'KTP_Hendra_Kurniawan.jpg', 202000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-17',
+    applicationId: null,
+    jobId: 'job-5',
+    name: 'Yusuf Maulana',
+    email: 'yusuf.maulana@gmail.com',
+    phone: '+62 821-9988-1122',
+    city: 'Cikarang, Bekasi',
+    bankAccount: 'BRI - 004501002233445 (Yusuf Maulana)',
+    roleTarget: 'Crew Bongkar Muat Logistik',
+    exp: 90,
+    avail: 92,
+    dist: 90,
+    doc: 100,
+    status: 'Diterima',
+    appliedAt: 'Kemarin, 08:20 WIB',
+    notes: 'Terbiasa operasional hand pallet dan penataan rak gudang.',
+    documents: [
+      createSeedDoc('seed-c17-cv', 'CV', 'CV_Yusuf_Maulana.pdf', 251000),
+      createSeedDoc('seed-c17-ktp', 'KTP', 'KTP_Yusuf_Maulana.jpg', 204000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-18',
+    applicationId: null,
+    jobId: 'job-5',
+    name: 'Bayu Setiawan',
+    email: 'bayu.setiawan@gmail.com',
+    phone: '+62 838-1122-3344',
+    city: 'Bekasi Timur',
+    bankAccount: '',
+    roleTarget: 'Crew Bongkar Muat Logistik',
+    exp: 72,
+    avail: 80,
+    dist: 92,
+    doc: 90,
+    status: 'Pending',
+    appliedAt: 'Hari ini, 10:05 WIB',
+    notes: 'Fresh graduate SMK logistik, fisik prima dan siap shift pagi.',
+    documents: [
+      createSeedDoc('seed-c18-cv', 'CV', 'CV_Bayu_Setiawan.pdf', 254000),
+      createSeedDoc('seed-c18-ktp', 'KTP', 'KTP_Bayu_Setiawan.jpg', 206000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-19',
+    applicationId: null,
+    jobId: 'job-8',
+    name: 'Melati Anggraini',
+    email: 'melati.anggraini@gmail.com',
+    phone: '+62 812-6677-8899',
+    city: 'BSD, Tangerang Selatan',
+    bankAccount: 'Mandiri - 1560099887766 (Melati Anggraini)',
+    roleTarget: 'Crew Booth Pameran Otomotif',
+    exp: 88,
+    avail: 86,
+    dist: 95,
+    doc: 100,
+    status: 'Pending',
+    appliedAt: 'Hari ini, 11:10 WIB',
+    notes: 'Pernah menjadi brand ambassador di pameran otomotif GIIAS.',
+    documents: [
+      createSeedDoc('seed-c19-cv', 'CV', 'CV_Melati_Anggraini.pdf', 257000),
+      createSeedDoc('seed-c19-ktp', 'KTP', 'KTP_Melati_Anggraini.jpg', 208000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-20',
+    applicationId: null,
+    jobId: 'job-8',
+    name: 'Kevin Wijaya',
+    email: 'kevin.wijaya@gmail.com',
+    phone: '+62 878-3344-5566',
+    city: 'Serpong, Tangerang',
+    bankAccount: 'BCA - 6011223344 (Kevin Wijaya)',
+    roleTarget: 'Crew Booth Pameran Otomotif',
+    exp: 84,
+    avail: 90,
+    dist: 92,
+    doc: 95,
+    status: 'Diterima',
+    appliedAt: 'Kemarin, 13:45 WIB',
+    notes: 'Fasih bahasa Inggris, berpengalaman demo produk di booth.',
+    documents: [
+      createSeedDoc('seed-c20-cv', 'CV', 'CV_Kevin_Wijaya.pdf', 260000),
+      createSeedDoc('seed-c20-ktp', 'KTP', 'KTP_Kevin_Wijaya.jpg', 210000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-21',
+    applicationId: null,
+    jobId: 'job-9',
+    name: 'Sinta Dewi Lestari',
+    email: 'sinta.dewi@gmail.com',
+    phone: '+62 813-7788-2211',
+    city: 'Jakarta Timur',
+    bankAccount: 'BNI - 0765432198 (Sinta Dewi Lestari)',
+    roleTarget: 'Petugas Ticketing & Gate Konser',
+    exp: 80,
+    avail: 88,
+    dist: 86,
+    doc: 95,
+    status: 'Pending',
+    appliedAt: 'Hari ini, 12:30 WIB',
+    notes: 'Berpengalaman ticketing di beberapa konser musik di GBK.',
+    documents: [
+      createSeedDoc('seed-c21-cv', 'CV', 'CV_Sinta_Dewi_Lestari.pdf', 263000),
+      createSeedDoc('seed-c21-ktp', 'KTP', 'KTP_Sinta_Dewi_Lestari.jpg', 212000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-22',
+    applicationId: null,
+    jobId: 'job-9',
+    name: 'Rizky Ramadhan',
+    email: 'rizky.ramadhan@gmail.com',
+    phone: '+62 857-2233-6644',
+    city: 'Depok, Jawa Barat',
+    bankAccount: 'BCA - 7023344556 (Rizky Ramadhan)',
+    roleTarget: 'Petugas Ticketing & Gate Konser',
+    exp: 74,
+    avail: 90,
+    dist: 80,
+    doc: 90,
+    status: 'Pending',
+    appliedAt: 'Hari ini, 13:05 WIB',
+    notes: 'Pernah menjadi crowd control di festival musik tahunan.',
+    documents: [
+      createSeedDoc('seed-c22-cv', 'CV', 'CV_Rizky_Ramadhan.pdf', 266000),
+      createSeedDoc('seed-c22-ktp', 'KTP', 'KTP_Rizky_Ramadhan.jpg', 214000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-23',
+    applicationId: null,
+    jobId: 'job-10',
+    name: 'Taufik Hidayat',
+    email: 'taufik.hidayat@gmail.com',
+    phone: '+62 819-4455-7788',
+    city: 'Bekasi Barat',
+    bankAccount: 'BRI - 003301004455667 (Taufik Hidayat)',
+    roleTarget: 'Helper Gudang Merchandise Event',
+    exp: 82,
+    avail: 86,
+    dist: 94,
+    doc: 95,
+    status: 'Pending',
+    appliedAt: 'Kemarin, 15:20 WIB',
+    notes: 'Terbiasa stock opname dan packing paket e-commerce.',
+    documents: [
+      createSeedDoc('seed-c23-cv', 'CV', 'CV_Taufik_Hidayat.pdf', 269000),
+      createSeedDoc('seed-c23-ktp', 'KTP', 'KTP_Taufik_Hidayat.jpg', 216000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-24',
+    applicationId: null,
+    jobId: 'job-11',
+    name: 'Larasati Putri',
+    email: 'larasati.putri@gmail.com',
+    phone: '+62 812-9900-1133',
+    city: 'Jakarta Selatan',
+    bankAccount: 'BCA - 8123456789 (Larasati Putri)',
+    roleTarget: 'Crew Setup Dekorasi Gala Dinner (Selesai)',
+    exp: 88,
+    avail: 90,
+    dist: 92,
+    doc: 100,
+    status: 'Gaji Cair H+2',
+    appliedAt: '20 Nov 2026, 09:10 WIB',
+    notes: 'Rapi dan teliti dalam menata dekorasi meja gala dinner.',
+    payoutStatus: 'DISBURSED_H2',
+    payoutReleasedAt: '22 Nov 2026, 19:00 WIB',
+    payoutEstimatedDate: '24 Nov 2026',
+    payoutBankAccount: 'BCA - 8123456789 (Larasati Putri)',
+    payoutGrossAmount: 200000,
+    payoutFeeAmount: 20000,
+    payoutNetAmount: 180000,
+    payoutFailureReason: '',
+    documents: [
+      createSeedDoc('seed-c24-cv', 'CV', 'CV_Larasati_Putri.pdf', 272000),
+      createSeedDoc('seed-c24-ktp', 'KTP', 'KTP_Larasati_Putri.jpg', 218000, 'image/jpeg')
+    ]
+  },
+  {
+    id: 'cand-25',
+    applicationId: null,
+    jobId: 'job-11',
+    name: 'Andre Gunawan',
+    email: 'andre.gunawan@gmail.com',
+    phone: '+62 821-6655-4433',
+    city: 'Jakarta Pusat',
+    bankAccount: 'Mandiri - 1270099001122 (Andre Gunawan)',
+    roleTarget: 'Crew Setup Dekorasi Gala Dinner (Selesai)',
+    exp: 85,
+    avail: 88,
+    dist: 90,
+    doc: 95,
+    status: 'Gaji Cair H+2',
+    appliedAt: '20 Nov 2026, 10:25 WIB',
+    notes: 'Cekatan memasang rigging dekorasi dan backdrop panggung.',
+    payoutStatus: 'DISBURSED_H2',
+    payoutReleasedAt: '22 Nov 2026, 19:00 WIB',
+    payoutEstimatedDate: '24 Nov 2026',
+    payoutBankAccount: 'Mandiri - 1270099001122 (Andre Gunawan)',
+    payoutGrossAmount: 200000,
+    payoutFeeAmount: 20000,
+    payoutNetAmount: 180000,
+    payoutFailureReason: '',
+    documents: [
+      createSeedDoc('seed-c25-cv', 'CV', 'CV_Andre_Gunawan.pdf', 275000),
+      createSeedDoc('seed-c25-ktp', 'KTP', 'KTP_Andre_Gunawan.jpg', 220000, 'image/jpeg')
+    ]
   }
 ];
 
@@ -2360,6 +2690,76 @@ Object.assign(DEMO_WORKER_RATINGS, {
     communication: 4.9,
     professionalism: 4.9,
     reviewCount: 7
+  },
+  'worker-cand-16': {
+    punctuality: 4.5,
+    completion: 4.6,
+    communication: 4.3,
+    professionalism: 4.4,
+    reviewCount: 3
+  },
+  'worker-cand-17': {
+    punctuality: 4.8,
+    completion: 4.7,
+    communication: 4.6,
+    professionalism: 4.8,
+    reviewCount: 6
+  },
+  'worker-cand-18': {
+    punctuality: 4.0,
+    completion: 4.2,
+    communication: 4.1,
+    professionalism: 4.0,
+    reviewCount: 1
+  },
+  'worker-cand-19': {
+    punctuality: 4.6,
+    completion: 4.5,
+    communication: 4.9,
+    professionalism: 4.7,
+    reviewCount: 5
+  },
+  'worker-cand-20': {
+    punctuality: 4.5,
+    completion: 4.6,
+    communication: 4.8,
+    professionalism: 4.6,
+    reviewCount: 4
+  },
+  'worker-cand-21': {
+    punctuality: 4.4,
+    completion: 4.5,
+    communication: 4.6,
+    professionalism: 4.5,
+    reviewCount: 3
+  },
+  'worker-cand-22': {
+    punctuality: 4.2,
+    completion: 4.1,
+    communication: 4.3,
+    professionalism: 4.2,
+    reviewCount: 2
+  },
+  'worker-cand-23': {
+    punctuality: 4.3,
+    completion: 4.5,
+    communication: 4.2,
+    professionalism: 4.4,
+    reviewCount: 2
+  },
+  'worker-cand-24': {
+    punctuality: 4.6,
+    completion: 4.7,
+    communication: 4.5,
+    professionalism: 4.7,
+    reviewCount: 4
+  },
+  'worker-cand-25': {
+    punctuality: 4.4,
+    completion: 4.5,
+    communication: 4.4,
+    professionalism: 4.6,
+    reviewCount: 3
   }
 });
 
@@ -2633,6 +3033,61 @@ const INITIAL_TRANSACTIONS = [
     ownerId: 'hrd-demo-karyamaju'
   },
   {
+    id: 'tx-7',
+    invoiceId: 'INV-HPY-2026-0897',
+    type: 'ESCROW_LOCK',
+    title: 'Tagihan Lowongan Lunas: Crew Setup Dekorasi Gala Dinner (2 Kuota)',
+    method: 'Saldo HarianPay Korporat',
+    amount: 400000,
+    status: 'Lunas',
+    createdAt: '19 Nov 2026, 15:00 WIB',
+    ownerId: 'hrd-demo-karyamaju'
+  },
+  {
+    id: 'tx-8',
+    invoiceId: 'INV-HPY-2026-0931',
+    type: 'PAYOUT_H2',
+    title: 'Transfer Gaji Otomatis H+2: Larasati Putri (Crew Setup Dekorasi Gala Dinner (Selesai))',
+    method: 'BCA - 8123456789 (Larasati Putri)',
+    amount: 180000,
+    status: 'Diproses Cair H+2',
+    createdAt: '22 Nov 2026, 19:00 WIB',
+    ownerId: 'hrd-demo-karyamaju'
+  },
+  {
+    id: 'tx-9',
+    invoiceId: 'INV-HPY-2026-0932',
+    type: 'PAYOUT_H2',
+    title: 'Transfer Gaji Otomatis H+2: Andre Gunawan (Crew Setup Dekorasi Gala Dinner (Selesai))',
+    method: 'Mandiri - 1270099001122 (Andre Gunawan)',
+    amount: 180000,
+    status: 'Diproses Cair H+2',
+    createdAt: '22 Nov 2026, 19:00 WIB',
+    ownerId: 'hrd-demo-karyamaju'
+  },
+  {
+    id: 'tx-10',
+    invoiceId: 'INV-HPY-2026-0955',
+    type: 'ESCROW_LOCK',
+    title: 'Tagihan Lowongan Lunas: Crew Booth Pameran Otomotif (6 Kuota)',
+    method: 'Saldo HarianPay Korporat',
+    amount: 1380000,
+    status: 'Lunas',
+    createdAt: '23 Nov 2026, 10:45 WIB',
+    ownerId: 'hrd-demo-karyamaju'
+  },
+  {
+    id: 'tx-11',
+    invoiceId: 'INV-HPY-2026-0958',
+    type: 'ESCROW_LOCK',
+    title: 'Tagihan Lowongan Lunas: Helper Gudang Merchandise Event (5 Kuota)',
+    method: 'Saldo HarianPay Korporat',
+    amount: 900000,
+    status: 'Lunas',
+    createdAt: '23 Nov 2026, 11:30 WIB',
+    ownerId: 'hrd-demo-karyamaju'
+  },
+  {
     id: 'tx-5',
     invoiceId: 'INV-HPY-2026-0935',
     type: 'ESCROW_REFUND',
@@ -2702,6 +3157,16 @@ const INITIAL_TRANSACTIONS = [
 
 // Starter notifications so every demo account has something to look at.
 const INITIAL_HRD_NOTIFICATIONS = [
+  {
+    id: 'hrd-notif-seed-5',
+    ownerId: 'hrd-demo-karyamaju',
+    jobId: 'job-8',
+    jobTitle: 'Crew Booth Pameran Otomotif',
+    applicantName: 'Melati Anggraini',
+    createdAt: 'Hari ini, 11:10 WIB',
+    message:
+      'Pelamar baru "Melati Anggraini" mengajukan lamaran untuk lowongan "Crew Booth Pameran Otomotif" dengan 2 berkas persyaratan.'
+  },
   {
     id: 'hrd-notif-seed-1',
     ownerId: 'hrd-demo-karyamaju',
@@ -2912,19 +3377,50 @@ const loadPersistedSprint3DbRaw = (ignoreStorage = false) => {
 // (jobs.ownerId, applications.workerId, transactions/HRD notifications.ownerId).
 // ignoreStorage = true returns pure seed data (used by "Reset Akun Demo").
 const loadPersistedSprint3Db = (ignoreStorage = false) => {
-  const db = loadPersistedSprint3DbRaw(ignoreStorage);
+  let db = loadPersistedSprint3DbRaw(ignoreStorage);
   let storedAccountData = null;
+  let storedSeedVersion = HARIAN_SEED_VERSION;
   if (!ignoreStorage && typeof window !== 'undefined') {
     try {
       const parsed = JSON.parse(
         window.localStorage.getItem(HARIAN_DB_STORAGE_KEY) || 'null'
       );
+      if (parsed) storedSeedVersion = Number(parsed.seedVersion || 0);
       if (parsed?.accountData && typeof parsed.accountData === 'object') {
         storedAccountData = parsed.accountData;
       }
     } catch {
       storedAccountData = null;
     }
+  }
+
+  // Saved data from an older seed version: add the dummy records it is missing.
+  if (storedSeedVersion < HARIAN_SEED_VERSION) {
+    const seed = loadPersistedSprint3DbRaw(true);
+    const addMissing = (current, seedList) => {
+      const ids = new Set(current.map((item) => item.id));
+      return [...current, ...seedList.filter((item) => !ids.has(item.id))];
+    };
+    db = {
+      ...db,
+      jobs: addMissing(db.jobs, seed.jobs),
+      applications: addMissing(db.applications, seed.applications),
+      candidates: addMissing(db.candidates, seed.candidates),
+      // Seed transactions keep the owner defined in the seed (e.g. tx-5 → FastLogistics).
+      paymentTransactions: addMissing(
+        db.paymentTransactions.map((tx) => {
+          const seedTx = seed.paymentTransactions.find((t) => t.id === tx.id);
+          return seedTx ? { ...tx, ownerId: seedTx.ownerId } : tx;
+        }),
+        seed.paymentTransactions
+      ),
+      workerNotifications: addMissing(
+        db.workerNotifications,
+        seed.workerNotifications
+      ),
+      hrdNotifications: addMissing(db.hrdNotifications, seed.hrdNotifications),
+      workerRatings: { ...seed.workerRatings, ...db.workerRatings }
+    };
   }
 
   // Older saves had one shared worker + one shared HRD: hand them to the demo accounts.
@@ -3462,6 +3958,7 @@ export default function App() {
         : [];
 
     const payload = {
+      seedVersion: HARIAN_SEED_VERSION,
       accountData,
       jobs,
       applications: applications.map((a) => ({
