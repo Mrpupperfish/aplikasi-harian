@@ -1420,36 +1420,26 @@ const validateAndReadUploadFile = (file, docType) =>
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const docId = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const resultDataUrl = typeof reader.result === 'string' ? reader.result : null;
-      if (resultDataUrl) {
-        RUNTIME_LARGE_FILE_CACHE.set(docId, resultDataUrl);
-      }
-      resolve({
-        ok: true,
-        doc: {
-          id: docId,
+    // Prototype: the file's content is not stored. Only its metadata is kept and
+    // every viewer sees the built-in verified copy (same as the demo documents),
+    // so HRD sees the same document on any device.
+    resolve({
+      ok: true,
+      doc: {
+        ...createSeedDoc(
+          `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           docType,
-          fileName: file.name,
-          fileSize: file.size,
-          mimeType: file.type || (ext === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
-          uploadedAt: new Date().toLocaleTimeString('id-ID', {
+          file.name,
+          file.size,
+          file.type || (ext === 'pdf' ? 'application/pdf' : 'application/octet-stream')
+        ),
+        uploadedAt:
+          new Date().toLocaleTimeString('id-ID', {
             hour: '2-digit',
             minute: '2-digit'
-          }) + ' WIB',
-          dataUrl: resultDataUrl
-        }
-      });
-    };
-    reader.onerror = () => {
-      resolve({
-        ok: false,
-        error: `Gagal membaca berkas "${file.name}". Silakan coba unggah ulang.`
-      });
-    };
-    reader.readAsDataURL(file);
+          }) + ' WIB'
+      }
+    });
   });
 
 const NativeModalDialog = ({
@@ -3589,6 +3579,10 @@ export default function App() {
 
   const handleCandidateDecision = (candId, decision) => {
     const target = candidates.find((c) => c.id === candId);
+    if (!target || target.status !== 'Pending') {
+      triggerToast('Keputusan hanya dapat diberikan untuk kandidat berstatus Pending.');
+      return;
+    }
     setCandidates((prev) =>
       prev.map((c) => (c.id === candId ? { ...c, status: decision } : c))
     );
@@ -4510,6 +4504,22 @@ export default function App() {
         return;
       }
       ratingScores[criterion.key] = Number(score.toFixed(1));
+    }
+
+    // A worker's own application stays on the job they applied to (the server
+    // rejects moving it), so only HRD-added candidates may change job.
+    const originalForEdit =
+      applicantCrudModal.mode === 'edit'
+        ? candidates.find((c) => c.id === d.id)
+        : null;
+    if (
+      originalForEdit?.applicationId &&
+      originalForEdit.jobId !== d.jobId
+    ) {
+      setApplicantFormError(
+        'Posisi lowongan tidak dapat diubah untuk pelamar yang melamar sendiri. Minta pelamar melamar ke lowongan lain.'
+      );
+      return;
     }
 
     const matchedJob = jobs.find(
@@ -9774,24 +9784,33 @@ export default function App() {
                         >
                           Rincian MFEP
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCandidateDecision(cand.id, 'Diterima')
-                          }
-                          className="btn-pill-primary px-4 py-2 text-xs"
-                        >
-                          Terima
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCandidateDecision(cand.id, 'Ditolak')
-                          }
-                          className="btn-pill-secondary px-4 py-2 text-xs"
-                        >
-                          Tolak
-                        </button>
+                        {/* US-14: decisions only apply to Pending candidates */}
+                        {cand.status === 'Pending' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCandidateDecision(cand.id, 'Diterima')
+                              }
+                              className="btn-pill-primary px-4 py-2 text-xs"
+                            >
+                              Terima
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCandidateDecision(cand.id, 'Ditolak')
+                              }
+                              className="btn-pill-secondary px-4 py-2 text-xs"
+                            >
+                              Tolak
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-xs font-semibold px-4 py-2 rounded-full border bg-white text-[#526382]">
+                            Keputusan Terkunci
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -11759,6 +11778,16 @@ export default function App() {
                   <select
                     id="candRoleSelect"
                     aria-invalid="false"
+                    disabled={
+                      applicantCrudModal.mode === 'edit' &&
+                      Boolean(applicantCrudModal.data.applicationId)
+                    }
+                    title={
+                      applicantCrudModal.mode === 'edit' &&
+                      applicantCrudModal.data.applicationId
+                        ? 'Pelamar ini melamar sendiri, posisi lowongan tidak dapat dipindah.'
+                        : undefined
+                    }
                     value={applicantCrudModal.data.roleTarget}
                     onChange={(e) => {
                       const chosenTitle = e.target.value;
