@@ -1,3 +1,5 @@
+import { getDatesBetween } from '../src/jobScheduling.js';
+
 // Tables, read scoping and write rules for every kind of record the app stores.
 // Every write from the browser passes through `checkWrite` before it reaches the
 // database, so the UI is no longer the only thing enforcing who may change what.
@@ -91,12 +93,20 @@ const onlyChanged = (before, after, allowed) =>
 const DENIED = 'Anda tidak memiliki izin untuk mengubah data ini.';
 
 // Fields a worker may change on their own candidate row (profile/bank/experience sync).
-const WORKER_CANDIDATE_FIELDS = ['name', 'phone', 'city', 'bankAccount', 'experiences', 'exp', 'notes'];
+const WORKER_CANDIDATE_FIELDS = [
+  'name',
+  'phone',
+  'city',
+  'locationData',
+  'bankAccount',
+  'experiences',
+  'exp',
+  'notes'
+];
 
 /**
  * Returns null when `actor` may write newRec (null = delete) over oldRec (null = create),
- * otherwise an error message. ctx.jobOwner(jobId) / ctx.workerOnActorJobs(workerId)
- * read the database inside the same transaction.
+ * otherwise an error message. ctx helpers read the database in the active transaction.
  */
 export const checkWrite = async (collection, actor, oldRec, newRec, ctx) => {
   if (!actor) return 'Silakan masuk terlebih dahulu.';
@@ -109,6 +119,13 @@ export const checkWrite = async (collection, actor, oldRec, newRec, ctx) => {
       if (isHrd) {
         if (oldRec && oldRec.ownerId !== me) return DENIED;
         if (newRec && newRec.ownerId !== me) return DENIED;
+        if (newRec) {
+          const startDate = newRec.workStartDate || newRec.workDate;
+          const endDate = newRec.workEndDate || startDate;
+          if (!getDatesBetween(startDate, endDate).length || Number(newRec.quota) < 1) {
+            return 'Rentang tanggal atau kuota lowongan tidak valid.';
+          }
+        }
         return null;
       }
       // Workers only move the applicant counter by one (apply / cancel).
@@ -127,9 +144,9 @@ export const checkWrite = async (collection, actor, oldRec, newRec, ctx) => {
       if (isWorker) {
         if (!oldRec && newRec) {
           if (newRec.workerId !== me || newRec.status !== 'Pending') return DENIED;
-          return (await ctx.jobOwner(newRec.jobId)) !== undefined
-            ? null
-            : 'Lowongan tidak ditemukan.';
+          const owner = await ctx.jobOwner(newRec.jobId);
+          if (owner === undefined) return 'Lowongan tidak ditemukan.';
+          return ctx.validateWorkerDates(newRec.jobId, newRec);
         }
         if (oldRec && newRec) {
           if (oldRec.workerId !== me || newRec.workerId !== me) return DENIED;
@@ -156,13 +173,26 @@ export const checkWrite = async (collection, actor, oldRec, newRec, ctx) => {
         for (const rec of [oldRec, newRec]) {
           if (rec && (await ctx.jobOwner(rec.jobId)) !== me) return DENIED;
         }
+        const acceptedStatuses = ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending'];
+        const acceptedTransition =
+          newRec &&
+          acceptedStatuses.includes(newRec.status) &&
+          (!oldRec ||
+            !acceptedStatuses.includes(oldRec.status) ||
+            changedKeys(oldRec, newRec).some((key) =>
+              ['jobId', 'workDates', 'workStartDate', 'workEndDate'].includes(key)
+            ));
+        if (acceptedTransition) {
+          return ctx.validateAcceptedCapacity(newRec, oldRec);
+        }
         return null;
       }
       if (isWorker) {
         if (!oldRec && newRec) {
           if (newRec.workerId !== me || newRec.status !== 'Pending') return DENIED;
           const owner = await ctx.jobOwner(newRec.jobId);
-          return owner === undefined ? 'Lowongan tidak ditemukan.' : null;
+          if (owner === undefined) return 'Lowongan tidak ditemukan.';
+          return ctx.validateWorkerDates(newRec.jobId, newRec);
         }
         if (oldRec && !newRec) {
           // Cancelling: a worker may remove their own pending candidate row.
@@ -250,7 +280,14 @@ export const publicCandidateView = (c) => ({
   jobId: c.jobId,
   roleTarget: c.roleTarget,
   status: c.status,
-  workerId: c.workerId
+  workerId: c.workerId,
+  ...( ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending'].includes(c.status)
+    ? {
+        workStartDate: c.workStartDate,
+        workEndDate: c.workEndDate,
+        workDates: c.workDates
+      }
+    : {})
 });
 
 export const PUBLIC_COMPANY_FIELDS = ['companyName', 'industry', 'location', 'description'];

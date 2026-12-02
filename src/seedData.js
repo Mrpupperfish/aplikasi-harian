@@ -1,5 +1,18 @@
 // Seed (dummy) data for HARIAN, shared by the React app and the database
 // scripts (scripts/db-seed.mjs). Plain JavaScript: no JSX, no browser APIs.
+import { locationFromLegacyText } from './locationCatalog.js';
+
+const structuredLocationFromLegacy = (value) => {
+  const location = locationFromLegacyText(value);
+  return location
+    ? {
+        id: location.locationId,
+        province: location.province,
+        municipality: location.municipality,
+        detail: location.locationDetail
+      }
+    : null;
+};
 
 // Akun terdaftar (US-01/US-02). Password disimpan sebagai hash SHA-256 dari "email:password".
 export const DEMO_WORKER_ACCOUNT_ID = 'worker-demo-budi';
@@ -84,6 +97,7 @@ export const INITIAL_WORKER_PROFILE = {
   fullName: 'Budi Santoso',
   phone: '+62 812-3456-7890',
   city: 'Bekasi, Jawa Barat',
+  locationData: structuredLocationFromLegacy('Bekasi, Jawa Barat'),
   bio: 'Pekerja harian cekatan dengan pengalaman operasional gudang, sortir paket logistik, dan pelayanan event dengan kehadiran tepat waktu.',
   bankName: 'BCA',
   accountNumber: '7410889210',
@@ -106,6 +120,7 @@ export const INITIAL_HRD_PROFILE = {
   industry: 'Event & Pameran',
   picContact: 'Rina Wijaya (+62 811-2233-4455)',
   location: 'Jakarta & Tangerang',
+  locationData: structuredLocationFromLegacy('Jakarta Selatan'),
   description:
     'Instansi penyelenggara pameran nasional dan manajemen operasional gudang terpadu yang berkomitmen pada transparansi upah harian via Payment Gateway.',
   paymentMethod: 'Virtual Account BCA (Escrow HarianPay)'
@@ -117,6 +132,7 @@ export const createBlankWorkerProfile = (id = '') => ({
   fullName: '',
   phone: '',
   city: '',
+  locationData: null,
   bio: '',
   bankName: 'BCA',
   accountNumber: '',
@@ -130,6 +146,7 @@ export const createBlankHrdProfile = () => ({
   industry: '',
   picContact: '',
   location: '',
+  locationData: null,
   description: '',
   paymentMethod: 'Virtual Account BCA (Escrow HarianPay)'
 });
@@ -1432,6 +1449,8 @@ export const normalizeWorkerCandidates = (candidates, workerProfileId) => {
       email: 'kandidat@harian.id',
       phone: '+62 812-0000-0000',
       city: 'Jabodetabek',
+      locationData:
+        candidate.locationData || structuredLocationFromLegacy(candidate.city),
       bankAccount: '',
       notes: '',
       documents: [],
@@ -1455,6 +1474,10 @@ export const buildSeedData = () => {
     status: 'OPEN',
     escrowDisbursed: 0,
     ...job,
+    locationData:
+      job.locationData || structuredLocationFromLegacy(job.location),
+    workStartDate: job.workStartDate || job.workDate,
+    workEndDate: job.workEndDate || job.workStartDate || job.workDate,
     ownerId: job.ownerId ?? ownerByCompany.get(job.company) ?? null
   }));
   const ownerByJobId = new Map(jobs.map((job) => [job.id, job.ownerId]));
@@ -1473,6 +1496,8 @@ export const buildSeedData = () => {
       profile: {
         ...createBlankHrdProfile(),
         ...profile,
+        locationData:
+          profile.locationData || structuredLocationFromLegacy(profile.location),
         description: `Akun demo ${profile.companyName} di platform HARIAN.`
       },
       walletBalance

@@ -27,6 +27,7 @@ import {
   createBlankHrdProfile,
   createBlankWorkerProfile
 } from '../src/seedData.js';
+import { getDatesBetween } from '../src/jobScheduling.js';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // Vercel functions accept up to 4.5 MB
 const WRONG_LOGIN = 'Email atau Password salah, silahkan coba lagi.';
@@ -181,6 +182,72 @@ const applySync = (actor, changes) =>
           [workerId, actor.id]
         );
         return rows.length > 0;
+      },
+      lockJob: async (jobId) => {
+        await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [jobId]);
+      },
+      getJob: async (jobId) => {
+        const { rows } = await db.query('SELECT data FROM jobs WHERE id = $1', [jobId]);
+        return rows[0]?.data;
+      },
+      datesForRecord: (record, job) => {
+        const start = record.workStartDate || record.workDate || job.workStartDate || job.workDate;
+        const end = record.workEndDate || start;
+        const dates = getDatesBetween(start, end);
+        const jobStart = job.workStartDate || job.workDate;
+        const jobEnd = job.workEndDate || jobStart;
+        if (
+          !dates.length ||
+          start < jobStart ||
+          end > jobEnd ||
+          (Array.isArray(record.workDates) &&
+            JSON.stringify(record.workDates) !== JSON.stringify(dates))
+        ) {
+          return null;
+        }
+        return dates;
+      },
+      acceptedCounts: async (job, excludedCandidateId = '') => {
+        const { rows } = await db.query(
+          `SELECT data FROM candidates
+            WHERE job_id = $1 AND id <> $2
+              AND status = ANY($3)`,
+          [job.id, excludedCandidateId, ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending']]
+        );
+        const counts = new Map();
+        for (const { data } of rows) {
+          const start =
+            data.workStartDate || data.workDate || job.workStartDate || job.workDate;
+          const end = data.workEndDate || start;
+          const dates =
+            Array.isArray(data.workDates) && data.workDates.length
+              ? data.workDates
+              : getDatesBetween(start, end);
+          for (const date of dates) counts.set(date, (counts.get(date) || 0) + 1);
+        }
+        return counts;
+      },
+      validateWorkerDates: async (jobId, record) => {
+        await ctx.lockJob(jobId);
+        const job = await ctx.getJob(jobId);
+        if (!job) return 'Lowongan tidak ditemukan.';
+        const dates = ctx.datesForRecord(record, job);
+        if (!dates) return 'Rentang tanggal lamaran tidak valid.';
+        const counts = await ctx.acceptedCounts(job);
+        return dates.some((date) => (counts.get(date) || 0) >= Number(job.quota || 0))
+          ? 'Kuota pekerja pada tanggal pilihan sudah terpenuhi.'
+          : null;
+      },
+      validateAcceptedCapacity: async (record, oldRecord) => {
+        await ctx.lockJob(record.jobId);
+        const job = await ctx.getJob(record.jobId);
+        if (!job) return 'Lowongan tidak ditemukan.';
+        const dates = ctx.datesForRecord(record, job);
+        if (!dates) return 'Rentang tanggal kandidat tidak valid.';
+        const counts = await ctx.acceptedCounts(job, oldRecord?.id || record.id);
+        return dates.some((date) => (counts.get(date) || 0) >= Number(job.quota || 0))
+          ? 'Kuota pekerja pada tanggal pilihan sudah terpenuhi.'
+          : null;
       }
     };
 

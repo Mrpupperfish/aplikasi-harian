@@ -37,7 +37,8 @@ import {
   Unlock,
   CreditCard,
   Copy,
-  Bell
+  Bell,
+  ArrowLeft
 } from 'lucide-react';
 import {
   DEMO_WORKER_RATINGS,
@@ -46,6 +47,21 @@ import {
   createSeedDoc
 } from './seedData.js';
 import { api, SYNCED_COLLECTIONS, diffCollection, snapshotOf } from './apiClient.js';
+import LocationFields from './LocationFields.jsx';
+import {
+  INDONESIAN_LOCATIONS,
+  formatLocation,
+  locationFromLegacyText
+} from './locationCatalog.js';
+import {
+  getAcceptedCountsByDate,
+  getCandidateWorkDates,
+  getDatesBetween,
+  getJobDurationDays,
+  getJobEndDate,
+  getJobStartDate,
+  isWorkDateRangeAvailable
+} from './jobScheduling.js';
 
 // ============================================================================
 // 1. SINGLE-SOURCE CSS VARIABLES (:root) & GLOBAL 60FPS MATTE FROSTED GLASS STYLES
@@ -1538,6 +1554,60 @@ const formatWorkDateLabel = (isoDate) => {
   });
 };
 
+const formatJobDateRange = (job) => {
+  const start = getJobStartDate(job);
+  const end = getJobEndDate(job);
+  return start === end
+    ? formatWorkDateLabel(start)
+    : `${formatWorkDateLabel(start)} – ${formatWorkDateLabel(end)}`;
+};
+
+const locationSelectionFor = (locationData, legacyText = '') => {
+  if (locationData?.id) {
+    const region = INDONESIAN_LOCATIONS.find(
+      (item) => item.id === locationData.id
+    );
+    if (region) {
+      return {
+        locationCatalogId: region.id,
+        province: region.province,
+        municipality: region.municipality,
+        locationDetail: locationData.detail || ''
+      };
+    }
+  }
+  const legacy = locationFromLegacyText(legacyText);
+  return legacy
+    ? {
+        locationCatalogId: legacy.locationId,
+        province: legacy.province,
+        municipality: legacy.municipality,
+        locationDetail: locationData?.detail || ''
+      }
+    : {
+        locationCatalogId: '',
+        province: '',
+        municipality: '',
+        locationDetail: ''
+      };
+};
+
+const locationDataFor = (selection) => {
+  const region = INDONESIAN_LOCATIONS.find(
+    (item) => item.id === selection?.locationCatalogId
+  );
+  if (!region) return null;
+  return {
+    id: region.id,
+    province: region.province,
+    municipality: region.municipality,
+    detail: String(selection.locationDetail || '').trim()
+  };
+};
+
+const locationLabelFor = (locationData) =>
+  locationData ? formatLocation(locationData) : '';
+
 
 
 
@@ -1946,6 +2016,8 @@ export default function App() {
   const [activeView, setActiveView] = useState(
     initialSession.authenticatedRole ? 'landing' : initialSession.activeView
   );
+  const [previousView, setPreviousView] = useState(null);
+  const screenScrollPositionsRef = useRef({});
   const [authenticatedRole, setAuthenticatedRole] = useState(null); // null | 'worker' | 'hrd'
   const [isNavScrolled, setIsNavScrolled] = useState(false);
   const [showInitialBootSplash, setShowInitialBootSplash] = useState(
@@ -1991,7 +2063,9 @@ export default function App() {
   const [agreeServiceFee, setAgreeServiceFee] = useState(false);
   const [showTermsServiceModal, setShowTermsServiceModal] = useState(false);
   const [workerOnboardStep, setWorkerOnboardStep] = useState(1);
-  const [workerFavLocation, setWorkerFavLocation] = useState('Bekasi');
+  const [workerFavLocation, setWorkerFavLocation] = useState(
+    locationSelectionFor(null, 'Bekasi')
+  );
   const [workerFavCategory, setWorkerFavCategory] = useState(
     'Logistics & Warehouse'
   );
@@ -2056,6 +2130,7 @@ export default function App() {
   const [workerRatings, setWorkerRatings] = useState({});
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [jobDetailModalId, setJobDetailModalId] = useState(null);
+  const [applyWorkRange, setApplyWorkRange] = useState({ start: '', end: '' });
   const [workerSubTab, setWorkerSubTab] = useState(initialSession.workerSubTab); // 'explore' | 'applications'
   const [hrdSubTab, setHrdSubTab] = useState(initialSession.hrdSubTab); // 'jobs' | 'applicants' | 'mfep' | 'escrow'
   const [hrdWalletBalance, setHrdWalletBalance] = useState(0);
@@ -2160,7 +2235,8 @@ export default function App() {
 
   // Filter State (US-04, US-05)
   const [filterKeyword, setFilterKeyword] = useState('');
-  const [filterLocation, setFilterLocation] = useState('ALL');
+  const [filterProvince, setFilterProvince] = useState('');
+  const [filterMunicipalityId, setFilterMunicipalityId] = useState('');
   const [filterCategory, setFilterCategory] = useState('ALL');
   const [filterShift, setFilterShift] = useState('ALL');
   const [filterDate, setFilterDate] = useState('');
@@ -2171,10 +2247,14 @@ export default function App() {
   const [createJobError, setCreateJobError] = useState('');
   const [newJobForm, setNewJobForm] = useState({
     title: 'Crew Gudang & Logistik Harian',
-    location: 'Bekasi',
+    location: locationLabelFor(
+      locationDataFor(locationSelectionFor(null, 'Bekasi'))
+    ),
+    locationData: locationDataFor(locationSelectionFor(null, 'Bekasi')),
     rate: 175000,
     quota: 10,
-    workDate: '2026-11-29',
+    workDate: '',
+    workEndDate: '',
     workTime: '08:00 - 16:00',
     scheduleType: 'Morning Shift',
     category: 'Logistics & Warehouse',
@@ -2568,8 +2648,34 @@ export default function App() {
       return;
     }
 
-    setActiveView(nextView);
+    if (nextView !== activeView) {
+      screenScrollPositionsRef.current[activeView] = window.scrollY;
+      setPreviousView(activeView);
+      setActiveView(nextView);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLogoNavigation = () => {
+    const fallbackView = authenticatedRole
+      ? authenticatedRole === 'hrd'
+        ? 'hrd'
+        : 'worker'
+      : 'landing';
+    const previousViewAllowed =
+      !authenticatedRole ||
+      previousView === 'profile' ||
+      previousView === fallbackView;
+    const targetView = previousViewAllowed ? previousView || fallbackView : fallbackView;
+    screenScrollPositionsRef.current[activeView] = window.scrollY;
+    setPreviousView(activeView);
+    setActiveView(targetView);
+    window.requestAnimationFrame(() => {
+      window.scrollTo({
+        top: screenScrollPositionsRef.current[targetView] || 0,
+        behavior: 'smooth'
+      });
+    });
   };
 
   // Clears per-account form state so one account never sees another's drafts.
@@ -2629,6 +2735,7 @@ export default function App() {
     setActivityModalOpen(false);
     setAuthenticatedRole(null);
     setCurrentAccount(null);
+    setPreviousView(null);
     const blankWorker = createBlankWorkerProfile();
     const blankHrd = createBlankHrdProfile();
     setWorkerProfile(blankWorker);
@@ -2817,21 +2924,45 @@ export default function App() {
         !kw ||
         job.title.toLowerCase().includes(kw) ||
         job.company.toLowerCase().includes(kw);
-      const matchLoc =
-        filterLocation === 'ALL' ||
-        job.location.toLowerCase().includes(filterLocation.toLowerCase());
+      const locationData =
+        job.locationData ||
+        (() => {
+          const legacy = locationFromLegacyText(job.location);
+          return legacy
+            ? {
+                id: legacy.locationId,
+                province: legacy.province,
+                municipality: legacy.municipality
+              }
+            : null;
+        })();
+      const matchProvince =
+        !filterProvince || locationData?.province === filterProvince;
+      const matchMunicipality =
+        !filterMunicipalityId || locationData?.id === filterMunicipalityId;
       const matchCat =
         filterCategory === 'ALL' || job.category === filterCategory;
       const matchShift =
         filterShift === 'ALL' || job.scheduleType === filterShift;
-      const matchDate = !filterDate || job.workDate === filterDate;
+      const matchDate =
+        !filterDate ||
+        (getJobStartDate(job) <= filterDate && getJobEndDate(job) >= filterDate);
       const matchRate = job.rate >= minRateVal;
-      return matchKw && matchLoc && matchCat && matchShift && matchDate && matchRate;
+      return (
+        matchKw &&
+        matchProvince &&
+        matchMunicipality &&
+        matchCat &&
+        matchShift &&
+        matchDate &&
+        matchRate
+      );
     });
   }, [
     jobs,
     filterKeyword,
-    filterLocation,
+    filterProvince,
+    filterMunicipalityId,
     filterCategory,
     filterShift,
     filterDate,
@@ -2989,12 +3120,15 @@ export default function App() {
             fullName: (workerProfile.fullName || '').trim(),
             phone: (workerProfile.phone || '').trim(),
             city: (workerProfile.city || '').trim(),
+            locationData: workerProfile.locationData || null,
             accountHolder: (workerProfile.fullName || '').trim()
           }
         : {
             companyName: (hrdProfile.companyName || '').trim(),
             industry: (hrdProfile.industry || '').trim(),
             picContact: (hrdProfile.picContact || '').trim(),
+            location: hrdProfile.location || '',
+            locationData: hrdProfile.locationData || null,
             paymentMethod:
               hrdProfile.paymentMethod || createBlankHrdProfile().paymentMethod
           };
@@ -3091,7 +3225,12 @@ export default function App() {
         !workerProfileDraft.fullName?.trim() ||
         !workerProfileDraft.phone?.trim() ||
         !workerProfileDraft.bio?.trim() ||
-        !workerProfileDraft.city?.trim();
+        !locationDataFor(
+          locationSelectionFor(
+            workerProfileDraft.locationData,
+            workerProfileDraft.city
+          )
+        );
 
       if (isMissing) {
         setProfileFormFeedback({
@@ -3106,11 +3245,18 @@ export default function App() {
         return;
       }
 
+      const locationData = locationDataFor(
+        locationSelectionFor(
+          workerProfileDraft.locationData,
+          workerProfileDraft.city
+        )
+      );
       const updatedWorker = {
         ...workerProfile,
         fullName: workerProfileDraft.fullName.trim(),
         phone: workerProfileDraft.phone.trim(),
-        city: workerProfileDraft.city.trim(),
+        city: locationLabelFor(locationData),
+        locationData,
         bio: workerProfileDraft.bio.trim()
       };
       setWorkerProfile(updatedWorker);
@@ -3123,7 +3269,8 @@ export default function App() {
                 ...c,
                 name: updatedWorker.fullName,
                 phone: updatedWorker.phone,
-                city: updatedWorker.city
+                city: updatedWorker.city,
+                locationData: updatedWorker.locationData
               }
             : c
         )
@@ -3155,12 +3302,19 @@ export default function App() {
       }
 
       const oldCompanyName = hrdProfile.companyName;
+      const locationData = locationDataFor(
+        locationSelectionFor(
+          hrdProfileDraft.locationData,
+          hrdProfileDraft.location
+        )
+      );
       const updatedHrd = {
         ...hrdProfile,
         companyName: hrdProfileDraft.companyName.trim(),
         industry: hrdProfileDraft.industry.trim(),
         picContact: hrdProfileDraft.picContact.trim(),
-        location: hrdProfileDraft.location?.trim() || 'Jakarta',
+        location: locationLabelFor(locationData),
+        locationData,
         description: hrdProfileDraft.description.trim(),
         paymentMethod:
           hrdProfileDraft.paymentMethod || hrdProfile.paymentMethod
@@ -3408,7 +3562,19 @@ export default function App() {
     triggerToast('Berkas profil tersimpan (CV, KTP, Surat Pendukung) siap dilampirkan.');
   };
 
-  const handleApplyToJob = (job) => {
+  const openJobDetails = (job) => {
+    const counts = getAcceptedCountsByDate(candidates, job);
+    const firstAvailable = getDatesBetween(
+      getJobStartDate(job),
+      getJobEndDate(job)
+    ).find((date) => (counts.get(date) || 0) < Number(job.quota || 0));
+    setSelectedJobId(job.id);
+    setApplyUploadError('');
+    setApplyWorkRange({ start: firstAvailable || '', end: firstAvailable || '' });
+    setJobDetailModalId(job.id);
+  };
+
+  const handleApplyToJob = (job, workStartDate, workEndDate) => {
     if (!job || job.status === 'CLOSED' || job.status === 'COMPLETED') {
       triggerToast(
         'Lowongan ini sudah ditutup atau selesai dan tidak menerima lamaran baru.'
@@ -3422,13 +3588,15 @@ export default function App() {
       triggerToast('Anda sudah melamar pada lowongan ini.');
       return false;
     }
-    const acceptedForJob = candidates.filter(
-      (c) =>
-        (c.jobId === job.id || c.roleTarget === job.title) &&
-        ['Diterima', 'Gaji Cair H+2', 'Gagal/Pending'].includes(c.status)
-    ).length;
-    if (acceptedForJob >= Number(job.quota || 0)) {
-      triggerToast('Kuota pekerja pada lowongan ini sudah terpenuhi.');
+    if (
+      !isWorkDateRangeAvailable(
+        workStartDate,
+        workEndDate,
+        job,
+        candidates
+      )
+    ) {
+      triggerToast('Kuota pada satu atau beberapa tanggal pilihan sudah terpenuhi.');
       return false;
     }
 
@@ -3458,6 +3626,9 @@ export default function App() {
         company: job.company,
         category: job.category,
         rate: job.rate,
+        workStartDate,
+        workEndDate,
+        workDates: getDatesBetween(workStartDate, workEndDate),
         status: 'Pending',
         appliedAt: appliedTime,
         documents: attachedDocs
@@ -3492,11 +3663,15 @@ export default function App() {
           currentAccount?.email || 'pekerja@harian.id',
         phone: workerProfile.phone,
         city: workerProfile.city,
+        locationData: workerProfile.locationData || null,
         bankAccount: workerProfile.bankAccount || '',
         experiences: Array.isArray(workerProfile.experiences)
           ? workerProfile.experiences
           : [],
         roleTarget: job.title,
+        workStartDate,
+        workEndDate,
+        workDates: getDatesBetween(workStartDate, workEndDate),
         exp: expScore,
         avail: 92,
         dist: distScore,
@@ -3583,6 +3758,31 @@ export default function App() {
       triggerToast('Keputusan hanya dapat diberikan untuk kandidat berstatus Pending.');
       return;
     }
+    if (decision === 'Diterima') {
+      const job = jobs.find((item) => item.id === target.jobId);
+      if (job) {
+        const acceptedCounts = getAcceptedCountsByDate(
+          candidates.filter((candidate) => candidate.id !== target.id),
+          job
+        );
+        const dates =
+          target.workDates ||
+          getDatesBetween(
+            target.workStartDate || getJobStartDate(job),
+            target.workEndDate || target.workStartDate || getJobStartDate(job)
+          );
+        if (
+          dates.some(
+            (date) => (acceptedCounts.get(date) || 0) >= Number(job.quota || 0)
+          )
+        ) {
+          triggerToast(
+            'Kandidat tidak dapat diterima karena kuota sudah terpenuhi pada satu atau beberapa tanggal kerjanya.'
+          );
+          return;
+        }
+      }
+    }
     setCandidates((prev) =>
       prev.map((c) => (c.id === candId ? { ...c, status: decision } : c))
     );
@@ -3666,16 +3866,14 @@ export default function App() {
       );
       const transaction = recordTransaction(
         'ESCROW_LOCK',
-        `Tagihan Lowongan Lunas: ${targetJob.title} (${targetJob.quota} Kuota × ${formatRupiah(
-          targetJob.rate
-        )})`,
+        `Tagihan Lowongan Lunas: ${targetJob.title} (${targetJob.quota} pekerja/hari × ${getJobDurationDays(targetJob)} hari)`,
         paymentModal.method,
         payAmount,
         'Lunas',
         paymentModal.invoiceId,
         {
           description: `Upah harian — ${targetJob.title}`,
-          quantity: Number(targetJob.quota || 1),
+          quantity: Number(targetJob.quota || 1) * getJobDurationDays(targetJob),
           unitPrice: Number(targetJob.rate || payAmount),
           amount: payAmount
         }
@@ -3725,7 +3923,12 @@ export default function App() {
         'Lunas',
         paymentModal.invoiceId
       );
-      const escrowNeeded = Number(jobPayload.rate) * Number(jobPayload.quota);
+      const escrowDays = getDatesBetween(
+        jobPayload.workStartDate || jobPayload.workDate,
+        jobPayload.workEndDate || jobPayload.workDate
+      ).length;
+      const escrowNeeded =
+        Number(jobPayload.rate) * Number(jobPayload.quota) * escrowDays;
       const nextBalance = hrdWalletBalance + payAmount - escrowNeeded;
       const created = {
         ...jobPayload,
@@ -3739,7 +3942,7 @@ export default function App() {
       setJobs((prev) => [created, ...prev]);
       recordTransaction(
         'ESCROW_LOCK',
-        `Tagihan Lowongan Lunas: ${created.title} (${created.quota} Kuota)`,
+        `Tagihan Lowongan Lunas: ${created.title} (${created.quota} pekerja/hari × ${getJobDurationDays(created)} hari)`,
         paymentModal.method,
         escrowNeeded,
         'Lunas'
@@ -3787,14 +3990,14 @@ export default function App() {
       );
       recordTransaction(
         'PAYMENT_FAILED',
-        `Pembayaran Gagal/Expired: ${targetJob.title} (${targetJob.quota} Kuota)`,
+        `Pembayaran Gagal/Expired: ${targetJob.title} (${targetJob.quota} pekerja/hari × ${getJobDurationDays(targetJob)} hari)`,
         paymentModal.method,
         payAmount,
         'Batal/Gagal',
         paymentModal.invoiceId,
         {
           description: `Upah harian — ${targetJob.title}`,
-          quantity: Number(targetJob.quota || 1),
+          quantity: Number(targetJob.quota || 1) * getJobDurationDays(targetJob),
           unitPrice: Number(targetJob.rate || payAmount),
           amount: payAmount
         }
@@ -3875,7 +4078,9 @@ export default function App() {
         ? workerProfile.bankAccount || ''
         : targetCand.bankAccount || '';
     const isAccountValid = isValidFormattedBankAccount(resolvedBankAccount);
-    const grossAmount = Number(targetJob.rate || 0);
+    const grossAmount =
+      Number(targetJob.rate || 0) *
+      Math.max(1, getCandidateWorkDates(targetCand, targetJob).length);
     const serviceFee = Math.round(grossAmount * 0.1);
     const netToWorker = grossAmount - serviceFee;
     const processedAt = nowTimeLabel();
@@ -4084,12 +4289,18 @@ export default function App() {
     e.preventDefault();
     if (
       !newJobForm.title?.trim() ||
-      !newJobForm.location?.trim() ||
+      !newJobForm.locationData?.id ||
       !newJobForm.workDate?.trim() ||
       !newJobForm.workTime?.trim() ||
       !newJobForm.description?.trim()
     ) {
       setCreateJobError('Kolom wajib isi tidak boleh kosong.');
+      return;
+    }
+    const workEndDate = newJobForm.workEndDate || newJobForm.workDate;
+    const workDates = getDatesBetween(newJobForm.workDate, workEndDate);
+    if (!workDates.length) {
+      setCreateJobError('Tanggal akhir harus sama dengan atau setelah tanggal mulai (maksimal 366 hari).');
       return;
     }
     if (newJobForm.workDate < getTodayIsoDate()) {
@@ -4110,14 +4321,17 @@ export default function App() {
       setCreateJobError('Kuota pekerja minimal adalah 1 orang.');
       return;
     }
-    const escrowNeeded = rateNum * quotaNum;
+    const escrowNeeded = rateNum * quotaNum * workDates.length;
     const draftJobPayload = {
       title: newJobForm.title.trim(),
       company: hrdProfile.companyName || 'Instansi',
       ownerId: activeAccountId,
-      location: newJobForm.location.trim(),
+      location: locationLabelFor(newJobForm.locationData),
+      locationData: newJobForm.locationData,
       rate: rateNum,
       workDate: newJobForm.workDate.trim(),
+      workStartDate: newJobForm.workDate.trim(),
+      workEndDate,
       workTime: newJobForm.workTime.trim(),
       scheduleType: newJobForm.scheduleType || 'Morning Shift',
       category: newJobForm.category || 'Logistics & Warehouse',
@@ -4153,7 +4367,7 @@ export default function App() {
     setHrdWalletBalance((prev) => prev - escrowNeeded);
     recordTransaction(
       'ESCROW_LOCK',
-      `Tagihan Lowongan Lunas: ${created.title} (${created.quota} Kuota)`,
+      `Tagihan Lowongan Lunas: ${created.title} (${created.quota} pekerja/hari × ${workDates.length} hari)`,
       'Saldo HarianPay Korporat',
       escrowNeeded,
       'Lunas'
@@ -4169,7 +4383,25 @@ export default function App() {
   // US-08: Edit, Close/Reopen, and Delete Job Handlers
   const handleOpenEditJob = (job) => {
     setEditJobError('');
-    setEditingJobModal({ ...job });
+    const locationData =
+      job.locationData ||
+      (() => {
+        const legacy = locationFromLegacyText(job.location);
+        return legacy
+          ? {
+              id: legacy.locationId,
+              province: legacy.province,
+              municipality: legacy.municipality,
+              detail: ''
+            }
+          : null;
+      })();
+    setEditingJobModal({
+      ...job,
+      workDate: getJobStartDate(job),
+      workEndDate: getJobEndDate(job),
+      locationData
+    });
   };
 
   const handleEditJobSubmit = (e) => {
@@ -4177,11 +4409,19 @@ export default function App() {
     if (!editingJobModal) return;
     if (
       !editingJobModal.title?.trim() ||
-      !editingJobModal.location?.trim() ||
+      !editingJobModal.locationData?.id ||
+      !getJobStartDate(editingJobModal) ||
       !editingJobModal.workTime?.trim() ||
       !editingJobModal.description?.trim()
     ) {
       setEditJobError('Kolom wajib isi tidak boleh kosong.');
+      return;
+    }
+    const workEndDate =
+      editingJobModal.workEndDate || getJobStartDate(editingJobModal);
+    const workDates = getDatesBetween(getJobStartDate(editingJobModal), workEndDate);
+    if (!workDates.length) {
+      setEditJobError('Tanggal akhir harus sama dengan atau setelah tanggal mulai (maksimal 366 hari).');
       return;
     }
     const rateNum = Number(editingJobModal.rate || 0);
@@ -4219,7 +4459,7 @@ export default function App() {
       nextEscrowHeld = 0;
       nextEscrowStage = 'REFUNDED_CLOSED';
     } else if (originalJob.escrowStage === 'HELD') {
-      const requiredEscrow = rateNum * quotaNum;
+      const requiredEscrow = rateNum * quotaNum * workDates.length;
       const diff = requiredEscrow - Number(originalJob.escrowHeld || 0);
       if (diff > nextWallet) {
         setEditJobError(
@@ -4258,7 +4498,11 @@ export default function App() {
       ...originalJob,
       ...editingJobModal,
       title: editingJobModal.title.trim(),
-      location: editingJobModal.location.trim(),
+      location: locationLabelFor(editingJobModal.locationData),
+      locationData: editingJobModal.locationData,
+      workDate: getJobStartDate(editingJobModal),
+      workStartDate: getJobStartDate(editingJobModal),
+      workEndDate,
       workTime: editingJobModal.workTime.trim(),
       description: editingJobModal.description.trim(),
       rate: rateNum,
@@ -4333,7 +4577,8 @@ export default function App() {
     }
 
     if (mode === 'reopen') {
-      const escrowRequired = Number(job.rate) * Number(job.quota);
+      const escrowRequired =
+        Number(job.rate) * Number(job.quota) * getJobDurationDays(job);
       if (escrowRequired > hrdWalletBalance) {
         setConfirmJobActionModal(null);
         openPaymentGatewayModal(
@@ -4986,20 +5231,12 @@ export default function App() {
       <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
         <button
           type="button"
-          onClick={() =>
-            authenticatedRole
-              ? switchView(authenticatedRole === 'hrd' ? 'hrd' : 'worker')
-              : switchView('landing')
-          }
-          className="flex items-center gap-2 focus:outline-none"
-          aria-label={
-            authenticatedRole === 'hrd'
-              ? 'Beranda Portal Instansi'
-              : authenticatedRole === 'worker'
-              ? 'Beranda Portal Pekerja'
-              : 'Beranda Harian'
-          }
+          onClick={handleLogoNavigation}
+          className="group flex items-center gap-2 focus:outline-none transition-transform duration-300 hover:scale-105"
+          aria-label={`Kembali ke layar ${previousView || (authenticatedRole === 'hrd' ? 'Portal Instansi' : authenticatedRole === 'worker' ? 'Portal Pekerja' : 'Beranda Harian')}`}
+          title="Kembali ke layar sebelumnya"
         >
+          <ArrowLeft className="w-4 h-4 -mr-2 opacity-0 -translate-x-1 transition-all duration-300 group-hover:mr-0 group-hover:translate-x-0 group-hover:opacity-100" />
           <HarianLogo size="sm" />
         </button>
 
@@ -5680,25 +5917,25 @@ export default function App() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        className="block text-xs font-semibold mb-1.5"
-                        style={{ color: 'var(--text)' }}
-                      >
+                    <div className="sm:col-span-2">
+                      <p className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text)' }}>
                         Domisili Saat Ini *
-                      </label>
-                      <input
-                        type="text"
+                      </p>
+                      <LocationFields
+                        idPrefix="workerOnboarding"
                         required
-                        value={workerProfile.city}
-                        onChange={(e) =>
+                        value={locationSelectionFor(
+                          workerProfile.locationData,
+                          workerProfile.city
+                        )}
+                        onChange={(selection) => {
+                          const locationData = locationDataFor(selection);
                           setWorkerProfile({
                             ...workerProfile,
-                            city: e.target.value
-                          })
-                        }
-                        placeholder="Contoh: Bekasi, Jawa Barat"
-                        className="frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
+                            locationData,
+                            city: locationLabelFor(locationData)
+                          });
+                        }}
                       />
                     </div>
                     <div>
@@ -6077,27 +6314,21 @@ export default function App() {
                   }}
                 />
               </div>
-              <div>
-                <label
-                  className="block text-xs font-semibold mb-1"
-                  style={{ color: 'var(--text)' }}
-                >
-                  Domisili Saat Ini
-                </label>
-                <input
-                  type="text"
-                  value={workerProfile.city}
-                  onChange={(e) =>
+              <div className="sm:col-span-2">
+                <LocationFields
+                  idPrefix="workerOnboardingReview"
+                  required
+                  value={locationSelectionFor(
+                    workerProfile.locationData,
+                    workerProfile.city
+                  )}
+                  onChange={(selection) => {
+                    const locationData = locationDataFor(selection);
                     setWorkerProfile({
                       ...workerProfile,
-                      city: e.target.value
-                    })
-                  }
-                  className="w-full px-4 py-2.5 rounded-xl border text-sm"
-                  style={{
-                    backgroundColor: 'var(--bg-soft)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)'
+                      locationData,
+                      city: locationLabelFor(locationData)
+                    });
                   }}
                 />
               </div>
@@ -6117,27 +6348,14 @@ export default function App() {
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label
-                  className="block text-xs font-semibold mb-1"
-                  style={{ color: 'var(--text)' }}
-                >
+                <p className="block text-xs font-semibold mb-1" style={{ color: 'var(--text)' }}>
                   Pilih Lokasi Kerja Favorit
-                </label>
-                <select
+                </p>
+                <LocationFields
+                  idPrefix="workerFavorite"
                   value={workerFavLocation}
-                  onChange={(e) => setWorkerFavLocation(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border text-sm"
-                  style={{
-                    backgroundColor: 'var(--bg-soft)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--text)'
-                  }}
-                >
-                  <option value="ALL">Semua Lokasi</option>
-                  <option value="Bekasi">Bekasi</option>
-                  <option value="Jakarta">Jakarta</option>
-                  <option value="ICE BSD">ICE BSD / Tangerang</option>
-                </select>
+                  onChange={setWorkerFavLocation}
+                />
               </div>
               <div>
                 <label
@@ -6174,7 +6392,8 @@ export default function App() {
               </button>
               <button
                 onClick={() => {
-                  setFilterLocation(workerFavLocation);
+                  setFilterProvince(workerFavLocation.province || '');
+                  setFilterMunicipalityId(workerFavLocation.locationCatalogId || '');
                   setFilterCategory(workerFavCategory);
                   setAuthenticatedRole('worker');
                   triggerToast(
@@ -6670,7 +6889,14 @@ export default function App() {
     const isWorkerTab = authenticatedRole === 'worker';
     const wEmptyName = profileSubmittedOnce && !workerProfileDraft.fullName?.trim();
     const wEmptyPhone = profileSubmittedOnce && !workerProfileDraft.phone?.trim();
-    const wEmptyCity = profileSubmittedOnce && !workerProfileDraft.city?.trim();
+    const wEmptyCity =
+      profileSubmittedOnce &&
+      !locationDataFor(
+        locationSelectionFor(
+          workerProfileDraft.locationData,
+          workerProfileDraft.city
+        )
+      );
     const wEmptyBio = profileSubmittedOnce && !workerProfileDraft.bio?.trim();
 
     const hEmptyName = profileSubmittedOnce && !hrdProfileDraft.companyName?.trim();
@@ -6913,45 +7139,31 @@ export default function App() {
                   </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="profWorkerCity"
-                    className="block text-xs font-semibold mb-1.5"
-                    style={{ color: 'var(--text)' }}
-                  >
-                    Domisili Saat Ini *
-                  </label>
-                  <input
-                    id="profWorkerCity"
-                    name="city"
-                    type="text"
-                    data-empty={wEmptyCity ? 'true' : 'false'}
-                    aria-invalid={wEmptyCity ? 'true' : 'false'}
-                    aria-describedby={wEmptyCity ? 'errWorkerCity' : undefined}
-                    value={workerProfileDraft.city}
-                    onChange={(e) => {
-                      setWorkerProfileDraft({
-                        ...workerProfileDraft,
-                        city: e.target.value
-                      });
-                      if (profileFormFeedback?.type === 'error') {
-                        setProfileFormFeedback(null);
-                      }
-                    }}
-                    placeholder="Contoh: Bekasi, Jawa Barat"
-                    className={`frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none ${
-                      wEmptyCity ? 'field-invalid' : ''
-                    }`}
-                  />
-                  {wEmptyCity && (
-                    <span
-                      id="errWorkerCity"
-                      className="block text-[11px] font-semibold text-red-600 mt-1"
-                    >
-                      Domisili wajib diisi.
-                    </span>
+                <LocationFields
+                  idPrefix="workerProfile"
+                  required
+                  invalid={wEmptyCity}
+                  value={locationSelectionFor(
+                    workerProfileDraft.locationData,
+                    workerProfileDraft.city
                   )}
-                </div>
+                  onChange={(selection) => {
+                    const locationData = locationDataFor(selection);
+                    setWorkerProfileDraft({
+                      ...workerProfileDraft,
+                      locationData,
+                      city: locationLabelFor(locationData)
+                    });
+                    if (profileFormFeedback?.type === 'error') {
+                      setProfileFormFeedback(null);
+                    }
+                  }}
+                />
+                {wEmptyCity && (
+                  <span className="block text-[11px] font-semibold text-red-600 mt-1">
+                    Provinsi dan kabupaten/kota domisili wajib dipilih.
+                  </span>
+                )}
 
                   <div>
                     <label
@@ -7119,28 +7331,24 @@ export default function App() {
                       )}
                     </div>
 
-                    <div>
-                      <label
-                        htmlFor="profHrdLocation"
-                        className="block text-xs font-semibold mb-1.5"
-                        style={{ color: 'var(--text)' }}
-                      >
+                    <div className="sm:col-span-2">
+                      <p className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text)' }}>
                         Lokasi Operasional Utama
-                      </label>
-                      <input
-                        id="profHrdLocation"
-                        name="location"
-                        type="text"
-                        aria-invalid="false"
-                        value={hrdProfileDraft.location || ''}
-                        onChange={(e) =>
+                      </p>
+                      <LocationFields
+                        idPrefix="hrdProfile"
+                        value={locationSelectionFor(
+                          hrdProfileDraft.locationData,
+                          hrdProfileDraft.location
+                        )}
+                        onChange={(selection) => {
+                          const locationData = locationDataFor(selection);
                           setHrdProfileDraft({
                             ...hrdProfileDraft,
-                            location: e.target.value
-                          })
-                        }
-                        placeholder="Contoh: Jakarta & Tangerang"
-                        className="frosted-input w-full px-4 py-2.5 rounded-xl text-sm focus:outline-none"
+                            locationData,
+                            location: locationLabelFor(locationData)
+                          });
+                        }}
                       />
                     </div>
                   </div>
@@ -7806,6 +8014,22 @@ export default function App() {
           (a) => a.jobId === modalJob.id && a.status !== 'Dibatalkan'
         )
       : false;
+    const modalAcceptedCounts = modalJob
+      ? getAcceptedCountsByDate(candidates, modalJob)
+      : new Map();
+    const modalAvailableDates = modalJob
+      ? getDatesBetween(getJobStartDate(modalJob), getJobEndDate(modalJob)).filter(
+          (date) => (modalAcceptedCounts.get(date) || 0) < Number(modalJob.quota || 0)
+        )
+      : [];
+    const modalRangeAvailable =
+      modalJob &&
+      isWorkDateRangeAvailable(
+        applyWorkRange.start,
+        applyWorkRange.end,
+        modalJob,
+        candidates
+      );
 
     return (
       <section
@@ -7972,11 +8196,7 @@ export default function App() {
                         <button
                           key={job.id}
                           type="button"
-                          onClick={() => {
-                            setSelectedJobId(job.id);
-                            setApplyUploadError('');
-                            setJobDetailModalId(job.id);
-                          }}
+                          onClick={() => openJobDetails(job)}
                           className="harian-surface-card p-4 text-left border hover:border-[#1D6FE8] transition"
                           style={{
                             borderColor: isSelected
@@ -8013,7 +8233,7 @@ export default function App() {
                                 className="w-3 h-3"
                                 aria-hidden="true"
                               />
-                              {formatWorkDateLabel(job.workDate)}
+                              {formatJobDateRange(job)}
                             </span>
                             <span className="inline-flex items-center gap-1">
                               <Clock
@@ -8050,7 +8270,8 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setFilterKeyword('');
-                        setFilterLocation('ALL');
+                        setFilterProvince('');
+                        setFilterMunicipalityId('');
                         setFilterCategory('ALL');
                         setFilterShift('ALL');
                         setFilterDate('');
@@ -8086,19 +8307,22 @@ export default function App() {
                     />
                   </div>
 
-                  <div>
+                  <div className="space-y-2">
                     <label
-                      htmlFor="filterLocSelect"
+                      htmlFor="filterProvinceSelect"
                       className="block text-xs font-semibold mb-1"
                       style={{ color: 'var(--text)' }}
                     >
-                      Lokasi Kerja
+                      Provinsi
                     </label>
                     <select
-                      id="filterLocSelect"
+                      id="filterProvinceSelect"
                       aria-invalid="false"
-                      value={filterLocation}
-                      onChange={(e) => setFilterLocation(e.target.value)}
+                      value={filterProvince}
+                      onChange={(e) => {
+                        setFilterProvince(e.target.value);
+                        setFilterMunicipalityId('');
+                      }}
                       className="w-full px-3.5 py-2 rounded-xl border text-xs"
                       style={{
                         backgroundColor: 'var(--bg-soft)',
@@ -8106,10 +8330,43 @@ export default function App() {
                         color: 'var(--text)'
                       }}
                     >
-                      <option value="ALL">Semua Lokasi</option>
-                      <option value="Bekasi">Bekasi</option>
-                      <option value="Jakarta">Jakarta</option>
-                      <option value="ICE BSD">ICE BSD / Tangerang</option>
+                      <option value="">Semua Provinsi</option>
+                      {[...new Set(INDONESIAN_LOCATIONS.map((item) => item.province))].map(
+                        (province) => (
+                          <option key={province} value={province}>
+                            {province}
+                          </option>
+                        )
+                      )}
+                    </select>
+                    <label
+                      htmlFor="filterMunicipalitySelect"
+                      className="block text-xs font-semibold mb-1"
+                      style={{ color: 'var(--text)' }}
+                    >
+                      Kabupaten/Kota
+                    </label>
+                    <select
+                      id="filterMunicipalitySelect"
+                      aria-invalid="false"
+                      value={filterMunicipalityId}
+                      disabled={!filterProvince}
+                      onChange={(e) => setFilterMunicipalityId(e.target.value)}
+                      className="w-full px-3.5 py-2 rounded-xl border text-xs disabled:opacity-60"
+                      style={{
+                        backgroundColor: 'var(--bg-soft)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text)'
+                      }}
+                    >
+                      <option value="">Semua Kabupaten/Kota</option>
+                      {INDONESIAN_LOCATIONS.filter(
+                        (item) => item.province === filterProvince
+                      ).map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.municipality}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -8248,7 +8505,8 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setFilterKeyword('');
-                        setFilterLocation('ALL');
+                        setFilterProvince('');
+                        setFilterMunicipalityId('');
                         setFilterCategory('ALL');
                         setFilterShift('ALL');
                         setFilterDate('');
@@ -8266,11 +8524,7 @@ export default function App() {
                       return (
                         <div
                           key={job.id}
-                          onClick={() => {
-                            setSelectedJobId(job.id);
-                            setApplyUploadError('');
-                            setJobDetailModalId(job.id);
-                          }}
+                          onClick={() => openJobDetails(job)}
                           className="harian-surface-card p-5 cursor-pointer hover:border-[#1D6FE8] transition"
                           style={{
                             borderColor: isSelected
@@ -8308,7 +8562,7 @@ export default function App() {
                                 {formatRupiah(job.rate)}/hari
                               </div>
                               <div className="text-[11px]">
-                                {formatWorkDateLabel(job.workDate)} &bull; {job.workTime}
+                                {formatJobDateRange(job)} &bull; {job.workTime}
                               </div>
                             </div>
                             <span className="text-xs font-semibold text-accent-primary">
@@ -8421,7 +8675,7 @@ export default function App() {
                             className="text-xs sm:text-sm font-semibold font-mono-metric mt-0.5"
                             style={{ color: 'var(--text)' }}
                           >
-                            {formatWorkDateLabel(modalJob.workDate)}
+                            {formatJobDateRange(modalJob)}
                           </div>
                         </div>
                         <div
@@ -8446,15 +8700,68 @@ export default function App() {
                             borderColor: 'var(--border)'
                           }}
                         >
-                          <div className="text-[10px]">Kuota &amp; Pelamar</div>
+                          <div className="text-[10px]">Kuota Harian</div>
                           <div
                             className="text-xs sm:text-sm font-semibold font-mono-metric mt-0.5"
                             style={{ color: 'var(--text)' }}
                           >
-                            {modalJob.applicantsCount} / {modalJob.quota} Kuota
+                            {modalJob.quota} pekerja / hari
+                          </div>
+                          <div className="text-[10px] mt-1">
+                            {modalAvailableDates.length} tanggal masih tersedia
                           </div>
                         </div>
                       </div>
+
+                      {!alreadyAppliedModal && (
+                        <div className="p-4 rounded-2xl border mb-4 space-y-3" style={{ backgroundColor: 'var(--bg-soft)', borderColor: 'var(--border)' }}>
+                          <h4 className="text-xs font-bold" style={{ color: 'var(--text)' }}>
+                            Tanggal yang Anda lamar
+                          </h4>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label className="text-[11px] font-semibold">
+                              Mulai
+                              <input
+                                type="date"
+                                min={getJobStartDate(modalJob)}
+                                max={getJobEndDate(modalJob)}
+                                value={applyWorkRange.start}
+                                onChange={(event) => {
+                                  const start = event.target.value;
+                                  setApplyWorkRange((current) => ({
+                                    start,
+                                    end: current.end < start ? start : current.end
+                                  }));
+                                }}
+                                className="frosted-input w-full mt-1 px-3 py-2 rounded-xl text-xs"
+                              />
+                            </label>
+                            <label className="text-[11px] font-semibold">
+                              Berakhir
+                              <input
+                                type="date"
+                                min={applyWorkRange.start || getJobStartDate(modalJob)}
+                                max={getJobEndDate(modalJob)}
+                                value={applyWorkRange.end}
+                                onChange={(event) =>
+                                  setApplyWorkRange((current) => ({
+                                    ...current,
+                                    end: event.target.value
+                                  }))
+                                }
+                                className="frosted-input w-full mt-1 px-3 py-2 rounded-xl text-xs"
+                              />
+                            </label>
+                          </div>
+                          <p className={`text-[11px] ${modalRangeAvailable ? 'text-emerald-700' : 'text-red-700'}`}>
+                            {modalRangeAvailable
+                              ? `Kuota tersedia untuk ${getDatesBetween(applyWorkRange.start, applyWorkRange.end).length} hari. Slot hanya terisi setelah HRD menerima lamaran.`
+                              : modalAvailableDates.length
+                                ? 'Rentang tanggal tidak valid atau kuota sudah terpenuhi pada tanggal pilihan.'
+                                : 'Kuota seluruh tanggal lowongan ini sudah terpenuhi.'}
+                          </p>
+                        </div>
+                      )}
 
                       <div className="space-y-2 text-xs leading-relaxed mb-5">
                         <p>
@@ -8640,10 +8947,15 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => {
-                              const ok = handleApplyToJob(modalJob);
+                              const ok = handleApplyToJob(
+                                modalJob,
+                                applyWorkRange.start,
+                                applyWorkRange.end
+                              );
                               if (ok) setJobDetailModalId(null);
                             }}
-                            className="btn-pill-primary px-6 py-2.5 text-xs inline-flex items-center gap-1.5"
+                            disabled={!modalRangeAvailable}
+                            className="btn-pill-primary px-6 py-2.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <Upload className="w-3.5 h-3.5" />
                             <span>Unggah Berkas &amp; Lamar Sekarang</span>
@@ -8766,6 +9078,16 @@ export default function App() {
                         <h4 className="text-base font-semibold">
                           {app.jobTitle}
                         </h4>
+                        <div className="text-xs text-[#526382]">
+                          Tanggal kerja:{' '}
+                          {formatWorkDateLabel(
+                            app.workStartDate || app.workDate
+                          )}
+                          {app.workEndDate &&
+                            app.workEndDate !==
+                              (app.workStartDate || app.workDate) &&
+                            ` – ${formatWorkDateLabel(app.workEndDate)}`}
+                        </div>
                         <div className="text-xs">
                           {app.company} &bull; Upah Harian:{' '}
                           <span className="font-mono-metric">
@@ -8933,7 +9255,9 @@ export default function App() {
         (j.escrowStage === 'UNPAID' || j.escrowStage === 'FAILED')
     );
     const totalUnpaidBills = unpaidJobs.reduce(
-      (acc, j) => acc + Number(j.rate || 0) * Number(j.quota || 0),
+      (acc, j) =>
+        acc +
+        Number(j.rate || 0) * Number(j.quota || 0) * getJobDurationDays(j),
       0
     );
 
@@ -9280,7 +9604,11 @@ export default function App() {
                                   : 'AKTIF • PEMBAYARAN LUNAS'}
                               </span>
                               <span className="text-xs font-mono-metric">
-                                Tagihan: {formatRupiah(Number(job.rate) * Number(job.quota))}
+                                Tagihan: {formatRupiah(
+                                  Number(job.rate) *
+                                    Number(job.quota) *
+                                    getJobDurationDays(job)
+                                )}
                               </span>
                             </div>
                             <h4 className="text-base font-semibold">
@@ -9291,8 +9619,8 @@ export default function App() {
                               <strong className="font-mono-metric text-accent-primary">
                                 {formatRupiah(job.rate)}/hari
                               </strong>{' '}
-                              &bull; {formatWorkDateLabel(job.workDate)} ({job.workTime}) &bull; {job.applicantsCount}{' '}
-                              Pelamar ({job.quota} Kuota)
+                              &bull; {formatJobDateRange(job)} ({job.workTime}) &bull; {job.applicantsCount}{' '}
+                              Pelamar ({job.quota} Kuota / hari)
                             </div>
                           </div>
 
@@ -9573,6 +9901,16 @@ export default function App() {
                           <div className="text-xs text-[#334463]">
                             Posisi: <strong>{cand.roleTarget}</strong> &bull;{' '}
                             {cand.phone} &bull; {cand.city}
+                          </div>
+                          <div className="text-[11px] text-[#526382]">
+                            Tanggal dilamar:{' '}
+                            {formatWorkDateLabel(
+                              cand.workStartDate || getJobStartDate(candJob)
+                            )}
+                            {(cand.workEndDate || cand.workStartDate) &&
+                              (cand.workEndDate || cand.workStartDate) !==
+                                (cand.workStartDate || getJobStartDate(candJob)) &&
+                              ` – ${formatWorkDateLabel(cand.workEndDate)}`}
                           </div>
 
                           <div className="text-[11px] flex flex-wrap items-center gap-1.5">
@@ -9945,7 +10283,10 @@ export default function App() {
                       const isPaid =
                         job.escrowStage === 'HELD' || isAllPaidOut;
                       const isFailed = job.escrowStage === 'FAILED';
-                      const totalBill = Number(job.quota || 0) * Number(job.rate || 0);
+                      const totalBill =
+                        Number(job.quota || 0) *
+                        Number(job.rate || 0) *
+                        getJobDurationDays(job);
                       const jobHiredWorkers = candidates.filter(
                         (c) =>
                           (c.jobId === job.id || c.roleTarget === job.title) &&
@@ -10933,18 +11274,20 @@ export default function App() {
                   >
                     Lokasi Kerja *
                   </label>
-                  <input
-                    type="text"
+                  <LocationFields
+                    idPrefix="newJob"
                     required
-                    value={newJobForm.location}
-                    onChange={(e) =>
-                      setNewJobForm({ ...newJobForm, location: e.target.value })
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm"
-                    style={{
-                      backgroundColor: 'var(--bg-soft)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text)'
+                    value={locationSelectionFor(
+                      newJobForm.locationData,
+                      newJobForm.location
+                    )}
+                    onChange={(selection) => {
+                      const locationData = locationDataFor(selection);
+                      setNewJobForm({
+                        ...newJobForm,
+                        locationData,
+                        location: locationLabelFor(locationData)
+                      });
                     }}
                   />
                 </div>
@@ -11020,13 +11363,13 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label
                     className="block text-xs font-semibold mb-1"
                     style={{ color: 'var(--text)' }}
                   >
-                    Tanggal Kerja *
+                    Tanggal Mulai *
                   </label>
                   <input
                     type="date"
@@ -11036,6 +11379,31 @@ export default function App() {
                       setNewJobForm({ ...newJobForm, workDate: e.target.value })
                     }
                     className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-mono-metric"
+                    style={{
+                      backgroundColor: 'var(--bg-soft)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--text)'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label
+                    className="block text-xs font-semibold mb-1"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    Tanggal Berakhir (opsional)
+                  </label>
+                  <input
+                    type="date"
+                    min={newJobForm.workDate || undefined}
+                    value={newJobForm.workEndDate}
+                    onChange={(e) =>
+                      setNewJobForm({
+                        ...newJobForm,
+                        workEndDate: e.target.value
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm"
                     style={{
                       backgroundColor: 'var(--bg-soft)',
                       borderColor: 'var(--border)',
@@ -11117,7 +11485,15 @@ export default function App() {
                 </div>
                 <div className="text-lg font-bold font-mono-metric text-accent-primary">
                   {formatRupiah(
-                    Number(newJobForm.rate || 0) * Number(newJobForm.quota || 0)
+                    Number(newJobForm.rate || 0) *
+                    Number(newJobForm.quota || 0) *
+                    Math.max(
+                      1,
+                      getDatesBetween(
+                        newJobForm.workDate,
+                        newJobForm.workEndDate || newJobForm.workDate
+                      ).length
+                    )
                   )}
                 </div>
               </div>
@@ -11296,19 +11672,21 @@ export default function App() {
                   >
                     Lokasi Kerja *
                   </label>
-                  <input
-                    id="editJobLocation"
-                    type="text"
+                  <LocationFields
+                    idPrefix="editJob"
                     required
-                    aria-invalid="false"
-                    value={editingJobModal.location}
-                    onChange={(e) =>
+                    value={locationSelectionFor(
+                      editingJobModal.locationData,
+                      editingJobModal.location
+                    )}
+                    onChange={(selection) => {
+                      const locationData = locationDataFor(selection);
                       setEditingJobModal({
                         ...editingJobModal,
-                        location: e.target.value
-                      })
-                    }
-                    className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none"
+                        locationData,
+                        location: locationLabelFor(locationData)
+                      });
+                    }}
                   />
                 </div>
               </div>
@@ -11472,18 +11850,40 @@ export default function App() {
                   className="block text-xs font-semibold mb-1"
                   style={{ color: 'var(--text)' }}
                 >
-                  Tanggal Kerja *
+                  Tanggal Mulai *
                 </label>
                 <input
                   id="editJobWorkDate"
                   type="date"
                   required
                   aria-invalid="false"
-                  value={editingJobModal.workDate || '2026-11-28'}
+                  value={editingJobModal.workDate || ''}
                   onChange={(e) =>
                     setEditingJobModal({
                       ...editingJobModal,
                       workDate: e.target.value
+                    })
+                  }
+                  className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-mono-metric focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="editJobWorkEndDate"
+                  className="block text-xs font-semibold mb-1"
+                  style={{ color: 'var(--text)' }}
+                >
+                  Tanggal Berakhir (opsional)
+                </label>
+                <input
+                  id="editJobWorkEndDate"
+                  type="date"
+                  min={editingJobModal.workDate || undefined}
+                  value={editingJobModal.workEndDate || ''}
+                  onChange={(e) =>
+                    setEditingJobModal({
+                      ...editingJobModal,
+                      workEndDate: e.target.value
                     })
                   }
                   className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-mono-metric focus:outline-none"
@@ -11565,7 +11965,8 @@ export default function App() {
                   <strong className="font-mono-metric">
                     {formatRupiah(
                       Number(confirmJobActionModal.job.rate) *
-                        Number(confirmJobActionModal.job.quota)
+                        Number(confirmJobActionModal.job.quota) *
+                        getJobDurationDays(confirmJobActionModal.job)
                     )}
                   </strong>
                   .
@@ -11737,31 +12138,25 @@ export default function App() {
                     className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label
-                    htmlFor="candCityInput"
-                    className="block text-xs font-semibold mb-1"
-                    style={{ color: 'var(--text)' }}
-                  >
-                    Domisili *
-                  </label>
-                  <input
-                    id="candCityInput"
-                    type="text"
+                <div className="sm:col-span-2">
+                  <LocationFields
+                    idPrefix="candidate"
                     required
-                    aria-invalid="false"
-                    value={applicantCrudModal.data.city || ''}
-                    onChange={(e) =>
+                    value={locationSelectionFor(
+                      applicantCrudModal.data.locationData,
+                      applicantCrudModal.data.city
+                    )}
+                    onChange={(selection) => {
+                      const locationData = locationDataFor(selection);
                       setApplicantCrudModal({
                         ...applicantCrudModal,
                         data: {
                           ...applicantCrudModal.data,
-                          city: e.target.value
+                          city: locationLabelFor(locationData),
+                          locationData
                         }
-                      })
-                    }
-                    placeholder="Contoh: Bekasi / Jakarta"
-                    className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm focus:outline-none"
+                      });
+                    }}
                   />
                 </div>
               </div>
