@@ -50,8 +50,12 @@ import { api, SYNCED_COLLECTIONS, diffCollection, snapshotOf } from './apiClient
 import LocationFields from './LocationFields.jsx';
 import {
   INDONESIAN_LOCATIONS,
-  formatLocation,
-  locationFromLegacyText
+  completeLocationData,
+  locationDataFor,
+  locationDraftFor,
+  locationFromLegacyText,
+  locationLabelFor,
+  locationSelectionFor
 } from './locationCatalog.js';
 import {
   getAcceptedCountsByDate,
@@ -1562,51 +1566,6 @@ const formatJobDateRange = (job) => {
     : `${formatWorkDateLabel(start)} – ${formatWorkDateLabel(end)}`;
 };
 
-const locationSelectionFor = (locationData, legacyText = '') => {
-  if (locationData?.id) {
-    const region = INDONESIAN_LOCATIONS.find(
-      (item) => item.id === locationData.id
-    );
-    if (region) {
-      return {
-        locationCatalogId: region.id,
-        province: region.province,
-        municipality: region.municipality,
-        locationDetail: locationData.detail || ''
-      };
-    }
-  }
-  const legacy = locationFromLegacyText(legacyText);
-  return legacy
-    ? {
-        locationCatalogId: legacy.locationId,
-        province: legacy.province,
-        municipality: legacy.municipality,
-        locationDetail: locationData?.detail || ''
-      }
-    : {
-        locationCatalogId: '',
-        province: '',
-        municipality: '',
-        locationDetail: ''
-      };
-};
-
-const locationDataFor = (selection) => {
-  const region = INDONESIAN_LOCATIONS.find(
-    (item) => item.id === selection?.locationCatalogId
-  );
-  if (!region) return null;
-  return {
-    id: region.id,
-    province: region.province,
-    municipality: region.municipality,
-    detail: String(selection.locationDetail || '').trim()
-  };
-};
-
-const locationLabelFor = (locationData) =>
-  locationData ? formatLocation(locationData) : '';
 
 
 
@@ -3120,7 +3079,7 @@ export default function App() {
             fullName: (workerProfile.fullName || '').trim(),
             phone: (workerProfile.phone || '').trim(),
             city: (workerProfile.city || '').trim(),
-            locationData: workerProfile.locationData || null,
+            locationData: completeLocationData(workerProfile.locationData),
             accountHolder: (workerProfile.fullName || '').trim()
           }
         : {
@@ -3128,7 +3087,7 @@ export default function App() {
             industry: (hrdProfile.industry || '').trim(),
             picContact: (hrdProfile.picContact || '').trim(),
             location: hrdProfile.location || '',
-            locationData: hrdProfile.locationData || null,
+            locationData: completeLocationData(hrdProfile.locationData),
             paymentMethod:
               hrdProfile.paymentMethod || createBlankHrdProfile().paymentMethod
           };
@@ -3663,7 +3622,7 @@ export default function App() {
           currentAccount?.email || 'pekerja@harian.id',
         phone: workerProfile.phone,
         city: workerProfile.city,
-        locationData: workerProfile.locationData || null,
+        locationData: completeLocationData(workerProfile.locationData),
         bankAccount: workerProfile.bankAccount || '',
         experiences: Array.isArray(workerProfile.experiences)
           ? workerProfile.experiences
@@ -5929,7 +5888,7 @@ export default function App() {
                           workerProfile.city
                         )}
                         onChange={(selection) => {
-                          const locationData = locationDataFor(selection);
+                          const locationData = locationDraftFor(selection);
                           setWorkerProfile({
                             ...workerProfile,
                             locationData,
@@ -6323,7 +6282,7 @@ export default function App() {
                     workerProfile.city
                   )}
                   onChange={(selection) => {
-                    const locationData = locationDataFor(selection);
+                    const locationData = locationDraftFor(selection);
                     setWorkerProfile({
                       ...workerProfile,
                       locationData,
@@ -7148,7 +7107,7 @@ export default function App() {
                     workerProfileDraft.city
                   )}
                   onChange={(selection) => {
-                    const locationData = locationDataFor(selection);
+                    const locationData = locationDraftFor(selection);
                     setWorkerProfileDraft({
                       ...workerProfileDraft,
                       locationData,
@@ -7342,7 +7301,7 @@ export default function App() {
                           hrdProfileDraft.location
                         )}
                         onChange={(selection) => {
-                          const locationData = locationDataFor(selection);
+                          const locationData = locationDraftFor(selection);
                           setHrdProfileDraft({
                             ...hrdProfileDraft,
                             locationData,
@@ -11282,7 +11241,7 @@ export default function App() {
                       newJobForm.location
                     )}
                     onChange={(selection) => {
-                      const locationData = locationDataFor(selection);
+                      const locationData = locationDraftFor(selection);
                       setNewJobForm({
                         ...newJobForm,
                         locationData,
@@ -11680,7 +11639,7 @@ export default function App() {
                       editingJobModal.location
                     )}
                     onChange={(selection) => {
-                      const locationData = locationDataFor(selection);
+                      const locationData = locationDraftFor(selection);
                       setEditingJobModal({
                         ...editingJobModal,
                         locationData,
@@ -12147,7 +12106,7 @@ export default function App() {
                       applicantCrudModal.data.city
                     )}
                     onChange={(selection) => {
-                      const locationData = locationDataFor(selection);
+                      const locationData = locationDraftFor(selection);
                       setApplicantCrudModal({
                         ...applicantCrudModal,
                         data: {

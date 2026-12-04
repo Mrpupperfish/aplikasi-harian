@@ -586,3 +586,84 @@ export const locationFromLegacyText = (value = '') => {
     locationDetail: ''
   };
 };
+
+const EMPTY_SELECTION = {
+  locationCatalogId: '',
+  province: '',
+  municipality: '',
+  locationDetail: ''
+};
+
+// Converts stored locationData (or a legacy free-text city) into the shape
+// LocationFields works with. A partially filled value (province chosen, no
+// municipality yet) is kept so the province select does not reset.
+export const locationSelectionFor = (locationData, legacyText = '') => {
+  if (locationData?.id) {
+    const region = INDONESIAN_LOCATIONS.find(
+      (item) => item.id === locationData.id
+    );
+    if (region) {
+      return {
+        locationCatalogId: region.id,
+        province: region.province,
+        municipality: region.municipality,
+        locationDetail: locationData.detail || ''
+      };
+    }
+  }
+  if (
+    locationData?.province &&
+    INDONESIAN_PROVINCES.includes(locationData.province)
+  ) {
+    return {
+      ...EMPTY_SELECTION,
+      province: locationData.province,
+      locationDetail: locationData.detail || ''
+    };
+  }
+  const legacy = locationFromLegacyText(legacyText);
+  return legacy
+    ? {
+        locationCatalogId: legacy.locationId,
+        province: legacy.province,
+        municipality: legacy.municipality,
+        locationDetail: locationData?.detail || ''
+      }
+    : { ...EMPTY_SELECTION };
+};
+
+// Complete location only: returns null until a municipality is chosen.
+// Use for validation and for anything that is saved.
+export const locationDataFor = (selection) => {
+  const region = INDONESIAN_LOCATIONS.find(
+    (item) => item.id === selection?.locationCatalogId
+  );
+  if (!region) return null;
+  return {
+    id: region.id,
+    province: region.province,
+    municipality: region.municipality,
+    detail: String(selection.locationDetail || '').trim()
+  };
+};
+
+// Form-state version of locationDataFor: keeps the chosen province (with an
+// empty id) while the municipality is still blank.
+export const locationDraftFor = (selection) => {
+  const complete = locationDataFor(selection);
+  if (complete) return complete;
+  if (!selection?.province) return null;
+  return {
+    id: '',
+    province: selection.province,
+    municipality: '',
+    detail: String(selection.locationDetail || '').trim()
+  };
+};
+
+// Only complete locations are persisted; drafts become null.
+export const completeLocationData = (locationData) =>
+  locationData?.id ? locationData : null;
+
+export const locationLabelFor = (locationData) =>
+  locationData?.id ? formatLocation(locationData) : '';
