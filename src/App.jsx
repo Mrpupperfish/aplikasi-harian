@@ -49,6 +49,13 @@ import {
 import { api, SYNCED_COLLECTIONS, diffCollection, snapshotOf } from './apiClient.js';
 import LocationFields from './LocationFields.jsx';
 import {
+  DEFAULT_SHIFT_MFEP_SCORE,
+  computeApplicantMfepScores,
+  computeDocumentMfepScore,
+  computeDomicileMfepScore,
+  computeExperienceMfepScore
+} from './mfepScoring.js';
+import {
   INDONESIAN_LOCATIONS,
   completeLocationData,
   locationDataFor,
@@ -1116,15 +1123,6 @@ const isValidFormattedBankAccount = (accountString) => {
   const raw = String(accountString || '').trim();
   if (!raw) return false;
   return /^[A-Za-z0-9\s]{2,24}\s*-\s*\d{8,16}\s*\(.{3,}\)$/.test(raw);
-};
-
-const computeExperienceMfepScore = (experiences) => {
-  const list = Array.isArray(experiences) ? experiences : [];
-  if (list.length === 0) return 72;
-  const hasRichDesc = list.some(
-    (item) => String(item?.description || '').trim().length >= 20
-  );
-  return Math.min(100, 78 + list.length * 8 + (hasRichDesc ? 4 : 0));
 };
 
 const MFEP_FACTORS = [
@@ -2250,6 +2248,9 @@ export default function App() {
   const syncTimerRef = useRef(null);
   const syncInFlightRef = useRef(false);
   const syncPendingRef = useRef(false);
+  // Bumped on every local change to synced data, so a background reload that
+  // started before the change does not bring back stale records.
+  const localChangeSeqRef = useRef(0);
   const latestDataRef = useRef(null);
   latestDataRef.current = {
     account: currentAccount,
@@ -2306,8 +2307,19 @@ export default function App() {
     return profiles;
   };
 
-  const reloadFromServer = async () => {
+  const reloadFromServer = async ({ skipIfLocalChanges = false } = {}) => {
+    const seqAtStart = localChangeSeqRef.current;
     const { account, state } = await api.getState();
+    if (
+      skipIfLocalChanges &&
+      (localChangeSeqRef.current !== seqAtStart ||
+        syncPendingRef.current ||
+        syncInFlightRef.current)
+    ) {
+      // Local edits (e.g. a deleted job) happened while this request was in
+      // flight; its data is older than the screen. The next poll catches up.
+      return;
+    }
     const current = latestDataRef.current.account;
     if (current && (!account || account.id !== current.id)) {
       // Session expired or replaced in another tab.
@@ -2384,6 +2396,7 @@ export default function App() {
   // Debounced sync whenever synced data changes.
   useEffect(() => {
     if (dbStatus !== 'ready' || !currentAccount) return undefined;
+    localChangeSeqRef.current += 1;
     syncPendingRef.current = true;
     clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(runSync, 400);
@@ -2409,7 +2422,7 @@ export default function App() {
     const timer = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (syncPendingRef.current || syncInFlightRef.current) return;
-      reloadFromServer().catch(() => {});
+      reloadFromServer({ skipIfLocalChanges: true }).catch(() => {});
     }, 20000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2950,6 +2963,16 @@ export default function App() {
     const ownJobIds = new Set(hrdJobs.map((j) => j.id));
     return candidates.filter((c) => ownJobIds.has(c.jobId));
   }, [candidates, hrdJobs]);
+
+  // Applicant totals per job, counted from the same list "Kelola Pelamar"
+  // shows, so the job card can never disagree with it.
+  const hrdApplicantCountByJob = useMemo(() => {
+    const counts = new Map();
+    for (const c of hrdCandidates) {
+      counts.set(c.jobId, (counts.get(c.jobId) || 0) + 1);
+    }
+    return counts;
+  }, [hrdCandidates]);
 
   const myPaymentTransactions = useMemo(
     () => paymentTransactions.filter((tx) => tx.ownerId === activeAccountId),
@@ -3604,12 +3627,11 @@ export default function App() {
     );
 
     const expScore = computeExperienceMfepScore(workerProfile.experiences);
-    const distScore = workerProfile.city
-      .toLowerCase()
-      .includes(job.location.toLowerCase())
-      ? 94
-      : 84;
-    const docScore = attachedDocs.length >= 3 ? 100 : 95;
+    const distScore = computeDomicileMfepScore(
+      { locationData: workerProfile.locationData, city: workerProfile.city },
+      job
+    );
+    const docScore = computeDocumentMfepScore(attachedDocs);
 
     setCandidates((prev) => [
       {
@@ -3632,7 +3654,7 @@ export default function App() {
         workEndDate,
         workDates: getDatesBetween(workStartDate, workEndDate),
         exp: expScore,
-        avail: 92,
+        avail: DEFAULT_SHIFT_MFEP_SCORE,
         dist: distScore,
         doc: docScore,
         status: 'Pending',
@@ -4358,6 +4380,7 @@ export default function App() {
     setEditingJobModal({
       ...job,
       workDate: getJobStartDate(job),
+      workStartDate: getJobStartDate(job),
       workEndDate: getJobEndDate(job),
       locationData
     });
@@ -4366,21 +4389,37 @@ export default function App() {
   const handleEditJobSubmit = (e) => {
     e.preventDefault();
     if (!editingJobModal) return;
+    // The form edits `workDate`; never fall back to the job's stored
+    // workStartDate, or a changed start date is silently ignored.
+    const workStartDate = String(editingJobModal.workDate || '').trim();
     if (
       !editingJobModal.title?.trim() ||
       !editingJobModal.locationData?.id ||
-      !getJobStartDate(editingJobModal) ||
+      !workStartDate ||
       !editingJobModal.workTime?.trim() ||
       !editingJobModal.description?.trim()
     ) {
       setEditJobError('Kolom wajib isi tidak boleh kosong.');
       return;
     }
-    const workEndDate =
-      editingJobModal.workEndDate || getJobStartDate(editingJobModal);
-    const workDates = getDatesBetween(getJobStartDate(editingJobModal), workEndDate);
+    const workEndDate = editingJobModal.workEndDate || workStartDate;
+    const workDates = getDatesBetween(workStartDate, workEndDate);
     if (!workDates.length) {
       setEditJobError('Tanggal akhir harus sama dengan atau setelah tanggal mulai (maksimal 366 hari).');
+      return;
+    }
+    const jobBeforeEdit = jobs.find((j) => j.id === editingJobModal.id);
+    const today = getTodayIsoDate();
+    // Same rule as creating a job, but an untouched date on a job that is
+    // already running may stay as it is.
+    if (
+      (workStartDate < today &&
+        workStartDate !== getJobStartDate(jobBeforeEdit)) ||
+      (workEndDate < today && workEndDate !== getJobEndDate(jobBeforeEdit))
+    ) {
+      setEditJobError(
+        'Tanggal kerja sudah lewat. Pilih tanggal hari ini atau tanggal mendatang.'
+      );
       return;
     }
     const rateNum = Number(editingJobModal.rate || 0);
@@ -4459,8 +4498,8 @@ export default function App() {
       title: editingJobModal.title.trim(),
       location: locationLabelFor(editingJobModal.locationData),
       locationData: editingJobModal.locationData,
-      workDate: getJobStartDate(editingJobModal),
-      workStartDate: getJobStartDate(editingJobModal),
+      workDate: workStartDate,
+      workStartDate,
       workEndDate,
       workTime: editingJobModal.workTime.trim(),
       description: editingJobModal.description.trim(),
@@ -4618,11 +4657,6 @@ export default function App() {
         city: '',
         bankAccount: '',
         roleTarget: defaultJob?.title || 'Warehouse Packer (Night Shift)',
-        exp: 85,
-        avail: 88,
-        dist: 85,
-        doc: 90,
-        demoRating: { ...DEFAULT_DEMO_WORKER_RATING },
         status: 'Pending',
         notes: '',
         documents: []
@@ -4636,9 +4670,6 @@ export default function App() {
       mode: 'edit',
       data: {
         ...cand,
-        demoRating: {
-          ...(workerRatings[cand.workerId] || DEFAULT_DEMO_WORKER_RATING)
-        },
         documents: Array.isArray(cand.documents) ? [...cand.documents] : []
       }
     });
@@ -4665,7 +4696,6 @@ export default function App() {
         ...prev,
         data: {
           ...prev.data,
-          doc: Math.min(100, 80 + nextDocs.length * 7),
           documents: nextDocs
         }
       };
@@ -4698,18 +4728,6 @@ export default function App() {
       return;
     }
 
-    const ratingScores = {};
-    for (const criterion of WORKER_RATING_CRITERIA) {
-      const score = Number(d.demoRating?.[criterion.key]);
-      if (!Number.isFinite(score) || score < 1 || score > 5) {
-        setApplicantFormError(
-          `Nilai ${criterion.label.toLowerCase()} harus berada di antara 1 dan 5.`
-        );
-        return;
-      }
-      ratingScores[criterion.key] = Number(score.toFixed(1));
-    }
-
     // A worker's own application stays on the job they applied to (the server
     // rejects moving it), so only HRD-added candidates may change job.
     const originalForEdit =
@@ -4730,7 +4748,6 @@ export default function App() {
       (j) => j.id === d.jobId || j.title === d.roleTarget
     );
     const candidateData = { ...d };
-    delete candidateData.demoRating;
     const candidateId =
       applicantCrudModal.mode === 'create' ? 'cand-' + Date.now() : d.id;
     const workerId = d.workerId || `worker-${candidateId}`;
@@ -4745,10 +4762,8 @@ export default function App() {
       phone: d.phone.trim(),
       city: d.city.trim(),
       bankAccount: d.bankAccount?.trim() || '',
-      exp: Math.min(100, Math.max(0, Number(d.exp || 80))),
-      avail: Math.min(100, Math.max(0, Number(d.avail || 80))),
-      dist: Math.min(100, Math.max(0, Number(d.dist || 80))),
-      doc: Math.min(100, Math.max(0, Number(d.doc || 85))),
+      // MFEP scores are computed by the system, never typed in by HRD.
+      ...computeApplicantMfepScores(d, matchedJob, applicantCrudModal.mode),
       appliedAt: d.appliedAt || nowTimeLabel(),
       notes: d.notes?.trim() || '',
       documents: Array.isArray(d.documents) ? d.documents : []
@@ -4821,14 +4836,6 @@ export default function App() {
         `Perubahan data pelamar "${cleanedCandidate.name}" berhasil disimpan di database.`
       );
     }
-
-    setWorkerRatings((prev) => ({
-      ...prev,
-      [workerId]: {
-        ...ratingScores,
-        reviewCount: prev[workerId]?.reviewCount ?? DEFAULT_DEMO_WORKER_RATING.reviewCount
-      }
-    }));
   };
 
   // US-23: Submit HRD rating for a finished worker; folds into the worker's running average.
@@ -9578,7 +9585,7 @@ export default function App() {
                               <strong className="font-mono-metric text-accent-primary">
                                 {formatRupiah(job.rate)}/hari
                               </strong>{' '}
-                              &bull; {formatJobDateRange(job)} ({job.workTime}) &bull; {job.applicantsCount}{' '}
+                              &bull; {formatJobDateRange(job)} ({job.workTime}) &bull; {hrdApplicantCountByJob.get(job.id) || 0}{' '}
                               Pelamar ({job.quota} Kuota / hari)
                             </div>
                           </div>
@@ -9843,7 +9850,7 @@ export default function App() {
                               Skor MFEP: {cand.mfepScore}/100
                             </span>
                             <span className="text-[11px] text-[#526382]">
-                              {cand.appliedAt || 'Terdaftar'}
+                              Tanggal dilamar: {cand.appliedAt || '-'}
                             </span>
                           </div>
 
@@ -9862,7 +9869,7 @@ export default function App() {
                             {cand.phone} &bull; {cand.city}
                           </div>
                           <div className="text-[11px] text-[#526382]">
-                            Tanggal dilamar:{' '}
+                            Tanggal kerja:{' '}
                             {formatWorkDateLabel(
                               cand.workStartDate || getJobStartDate(candJob)
                             )}
@@ -11333,6 +11340,7 @@ export default function App() {
                   <input
                     type="date"
                     required
+                    min={getTodayIsoDate()}
                     value={newJobForm.workDate}
                     onChange={(e) =>
                       setNewJobForm({ ...newJobForm, workDate: e.target.value })
@@ -11816,13 +11824,32 @@ export default function App() {
                   type="date"
                   required
                   aria-invalid="false"
+                  min={
+                    editingJobModal.workDate &&
+                    editingJobModal.workDate < getTodayIsoDate() &&
+                    editingJobModal.workDate ===
+                      getJobStartDate(
+                        jobs.find((j) => j.id === editingJobModal.id)
+                      )
+                      ? undefined
+                      : getTodayIsoDate()
+                  }
                   value={editingJobModal.workDate || ''}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
                     setEditingJobModal({
                       ...editingJobModal,
-                      workDate: e.target.value
-                    })
-                  }
+                      workDate: nextStart,
+                      workStartDate: nextStart,
+                      // Keep the range valid when the start moves past the end.
+                      workEndDate:
+                        editingJobModal.workEndDate &&
+                        nextStart &&
+                        editingJobModal.workEndDate < nextStart
+                          ? nextStart
+                          : editingJobModal.workEndDate
+                    });
+                  }}
                   className="frosted-input w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-mono-metric focus:outline-none"
                 />
               </div>
@@ -12229,102 +12256,58 @@ export default function App() {
                 />
               </div>
 
-              {/* Nilai Kriteria MFEP */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {[
-                  { key: 'exp', label: 'Nilai Pengalaman' },
-                  { key: 'avail', label: 'Nilai Shift' },
-                  { key: 'dist', label: 'Nilai Domisili' },
-                  { key: 'doc', label: 'Nilai Berkas' }
-                ].map((metric) => (
-                  <div key={metric.key}>
-                    <label
-                      htmlFor={`candMetric_${metric.key}`}
-                      className="block text-[11px] font-semibold mb-1"
-                      style={{ color: 'var(--text)' }}
-                    >
-                      {metric.label} (0-100)
-                    </label>
-                    <input
-                      id={`candMetric_${metric.key}`}
-                      type="number"
-                      min="0"
-                      max="100"
-                      aria-invalid="false"
-                      value={applicantCrudModal.data[metric.key]}
-                      onChange={(e) =>
-                        setApplicantCrudModal({
-                          ...applicantCrudModal,
-                          data: {
-                            ...applicantCrudModal.data,
-                            [metric.key]: e.target.value
-                          }
-                        })
-                      }
-                      className="frosted-input w-full px-3 py-2 rounded-xl text-xs font-mono-metric focus:outline-none"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div
-                className="p-4 rounded-2xl border space-y-3"
-                style={{
-                  backgroundColor: 'var(--bg-soft)',
-                  borderColor: 'var(--border)'
-                }}
-              >
-                <div>
-                  <p
-                    className="text-xs font-bold"
-                    style={{ color: 'var(--text)' }}
+              {/* Nilai Kriteria MFEP: dihitung sistem, tidak diisi HRD */}
+              {(() => {
+                const previewScores = computeApplicantMfepScores(
+                  applicantCrudModal.data,
+                  jobs.find((j) => j.id === applicantCrudModal.data.jobId),
+                  applicantCrudModal.mode
+                );
+                return (
+                  <div
+                    className="p-4 rounded-2xl border space-y-3"
+                    style={{
+                      backgroundColor: 'var(--bg-soft)',
+                      borderColor: 'var(--border)'
+                    }}
                   >
-                    Rating Integritas Pekerja (Demo)
-                  </p>
-                  <p className="text-[10px] mt-1 text-[#526382]">
-                    Ubah empat kriteria dengan skala 1-5. Rata-rata rating
-                    dihitung otomatis setelah disimpan.
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  {WORKER_RATING_CRITERIA.map((criterion) => (
-                    <div key={criterion.key}>
-                      <label
-                        htmlFor={`workerRating_${criterion.key}`}
-                        className="block text-[11px] font-semibold mb-1"
+                    <div>
+                      <p
+                        className="text-xs font-bold"
                         style={{ color: 'var(--text)' }}
                       >
-                        {criterion.label} (1-5)
-                      </label>
-                      <input
-                        id={`workerRating_${criterion.key}`}
-                        type="number"
-                        min="1"
-                        max="5"
-                        step="0.1"
-                        required
-                        value={
-                          applicantCrudModal.data.demoRating?.[criterion.key] ??
-                          ''
-                        }
-                        onChange={(e) =>
-                          setApplicantCrudModal({
-                            ...applicantCrudModal,
-                            data: {
-                              ...applicantCrudModal.data,
-                              demoRating: {
-                                ...applicantCrudModal.data.demoRating,
-                                [criterion.key]: e.target.value
-                              }
-                            }
-                          })
-                        }
-                        className="frosted-input w-full px-3 py-2 rounded-xl text-xs font-mono-metric focus:outline-none"
-                      />
+                        Nilai Kriteria MFEP (dihitung otomatis)
+                      </p>
+                      <p className="text-[10px] mt-1 text-[#526382]">
+                        Nilai Domisili mengikuti kecocokan kabupaten/kota dengan
+                        lokasi lowongan, Nilai Berkas mengikuti berkas yang
+                        dilampirkan (CV + KTP = 95, + Surat Pendukung = 100).
+                        HRD tidak dapat mengubah nilai ini.
+                      </p>
                     </div>
-                  ))}
-                </div>
-              </div>
+                    <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {[
+                        { key: 'exp', label: 'Nilai Pengalaman' },
+                        { key: 'avail', label: 'Nilai Shift' },
+                        { key: 'dist', label: 'Nilai Domisili' },
+                        { key: 'doc', label: 'Nilai Berkas' }
+                      ].map((metric) => (
+                        <div key={metric.key}>
+                          <dt
+                            className="text-[11px] font-semibold mb-1"
+                            style={{ color: 'var(--text)' }}
+                          >
+                            {metric.label}
+                          </dt>
+                          <dd className="text-sm font-mono-metric font-semibold">
+                            {previewScores[metric.key]}/100
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label
